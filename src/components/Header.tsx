@@ -38,7 +38,7 @@ export function Header() {
       <div className="mx-auto flex h-16 max-w-7xl items-center gap-4 px-4 md:px-6">
         <Link to="/" className="flex items-center gap-2">
           {store.logoUrl ? (
-            <img src={store.logoUrl} alt={store.name} className="h-8 max-w-[180px] object-contain" />
+            <img src={store.logoUrl} alt={store.name} className="h-9 max-w-[180px] rounded-md object-contain" />
           ) : (
             <>
               <span className="inline-block h-2.5 w-2.5 rounded-full bg-neon glow animate-pulse-glow" />

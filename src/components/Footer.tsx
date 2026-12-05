@@ -10,7 +10,7 @@ export function Footer() {
           <div>
             <div className="flex items-center gap-2">
               {store.logoUrl ? (
-                <img src={store.logoUrl} alt={store.name} className="h-8 max-w-[160px] object-contain" />
+                <img src={store.logoUrl} alt={store.name} className="h-9 max-w-[160px] rounded-md object-contain" />
               ) : (
                 <>
                   <span className="inline-block h-2.5 w-2.5 rounded-full bg-neon glow" />
