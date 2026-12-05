@@ -216,7 +216,7 @@ export const getStoreInfo = createServerFn().handler(
   },
 );
 
-export const updateStoreInfo = createServerFn()
+export const updateStoreInfo = createServerFn({ method: "POST" })
   .inputValidator((input: unknown) =>
     z.object({
       name: z.string().trim().min(1, "O nome da loja não pode ser vazio").max(100),

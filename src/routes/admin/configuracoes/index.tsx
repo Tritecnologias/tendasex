@@ -96,8 +96,11 @@ function AdminConfig() {
       if (!ctx) return;
       ctx.drawImage(img, 0, 0, width, height);
 
-      const outMime = file.type === "image/png" || file.type === "image/webp" ? "image/png" : "image/jpeg";
-      const dataUrl = canvas.toDataURL(outMime, 0.9);
+      const outMime = "image/webp";
+      let dataUrl = canvas.toDataURL(outMime, 0.85);
+      if (!dataUrl.startsWith("data:image/webp")) {
+        dataUrl = canvas.toDataURL(file.type === "image/png" ? "image/png" : "image/jpeg", 0.85);
+      }
       setStoreInfoForm((prev) => ({ ...prev, logo_url: dataUrl }));
       toast.success("Logotipo otimizado! Clique em Salvar Identidade para aplicar.");
     };

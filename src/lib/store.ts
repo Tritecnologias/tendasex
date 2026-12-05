@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { useLoaderData } from "@tanstack/react-router";
 import { getStoreInfo, type StoreInfoSettings } from "@/fns/settings";
 
 export const STORE = {
@@ -10,9 +11,15 @@ export const STORE = {
 };
 
 export function useStore() {
+  const rootData = useLoaderData({ from: "__root__", strict: false }) as
+    | { storeInfo?: StoreInfoSettings | null }
+    | undefined;
+  const initial = rootData?.storeInfo ?? undefined;
+
   const { data } = useQuery<StoreInfoSettings>({
     queryKey: ["store-info"],
     queryFn: () => getStoreInfo(),
+    initialData: initial,
     staleTime: 1000 * 60 * 5,
   });
 
