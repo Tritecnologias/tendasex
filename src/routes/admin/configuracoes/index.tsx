@@ -1,7 +1,7 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { QrCode, CreditCard, FileText, Save, Loader2, Truck, FlaskConical, Zap, TriangleAlert, Package2, Eye, EyeOff, Wifi, WifiOff, CheckCircle2, MessageCircle, Bell, Star, Store } from "lucide-react";
+import { QrCode, CreditCard, FileText, Save, Loader2, Truck, FlaskConical, Zap, TriangleAlert, Package2, Eye, EyeOff, Wifi, WifiOff, CheckCircle2, MessageCircle, Bell, Star, Store, Upload, Trash2 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { getStoreSettings, updateStoreSettings, getShippingConfig, updateShippingConfig, getTestMode, updateTestMode, getInventorySettings, updateInventorySettings, getStoreInfo, updateStoreInfo, type StoreInfoSettings, DEFAULT_STORE_INFO, type InventorySettings } from "@/fns/settings";
 import { getLoyaltyConfig, updateLoyaltyConfig, type LoyaltyConfig } from "@/fns/loyalty";
@@ -49,10 +49,64 @@ function AdminConfig() {
   });
 
   const [storeInfoForm, setStoreInfoForm] = useState<StoreInfoSettings>(DEFAULT_STORE_INFO);
+  const logoInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (storeInfo) setStoreInfoForm(storeInfo);
   }, [storeInfo]);
+
+  const handleLogoFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      toast.error("Selecione um arquivo de imagem válido (PNG, JPG, WEBP ou SVG).");
+      return;
+    }
+    if (file.type === "image/svg+xml") {
+      if (file.size > 200 * 1024) {
+        toast.error("SVG muito grande. Máximo 200 KB.");
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === "string") {
+          setStoreInfoForm((prev) => ({ ...prev, logo_url: reader.result as string }));
+          toast.success("Logotipo carregado! Clique em Salvar Identidade para aplicar.");
+        }
+      };
+      reader.readAsDataURL(file);
+      return;
+    }
+
+    const img = new Image();
+    const objectUrl = URL.createObjectURL(file);
+    img.onload = () => {
+      URL.revokeObjectURL(objectUrl);
+      const maxW = 480;
+      const maxH = 240;
+      let { width, height } = img;
+      const ratio = Math.min(maxW / width, maxH / height, 1);
+      width = Math.round(width * ratio);
+      height = Math.round(height * ratio);
+
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.drawImage(img, 0, 0, width, height);
+
+      const outMime = file.type === "image/png" || file.type === "image/webp" ? "image/png" : "image/jpeg";
+      const dataUrl = canvas.toDataURL(outMime, 0.9);
+      setStoreInfoForm((prev) => ({ ...prev, logo_url: dataUrl }));
+      toast.success("Logotipo otimizado! Clique em Salvar Identidade para aplicar.");
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      toast.error("Não foi possível ler a imagem selecionada.");
+    };
+    img.src = objectUrl;
+  };
 
   const saveStoreInfoMut = useMutation({
     mutationFn: () => updateStoreInfo({ data: storeInfoForm }),
@@ -345,21 +399,52 @@ function AdminConfig() {
 
               <div>
                 <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  URL do Logotipo (Opcional)
+                  Logotipo da Loja (Opcional)
                 </label>
+                <div className="mt-1.5 flex flex-wrap items-center gap-3">
+                  <input
+                    ref={logoInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                    onChange={handleLogoFileChange}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => logoInputRef.current?.click()}
+                    className="inline-flex items-center gap-2 rounded-md border border-border bg-secondary/50 px-3.5 py-2 text-sm font-medium hover:border-neon hover:text-neon transition-colors"
+                  >
+                    <Upload className="h-4 w-4" />
+                    Enviar imagem do logotipo
+                  </button>
+                  {storeInfoForm.logo_url && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStoreInfoForm({ ...storeInfoForm, logo_url: "" });
+                        if (logoInputRef.current) logoInputRef.current.value = "";
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-2 text-xs text-muted-foreground hover:border-destructive hover:text-destructive transition-colors"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Remover logotipo
+                    </button>
+                  )}
+                </div>
                 <input
-                  type="url"
+                  type="text"
                   value={storeInfoForm.logo_url}
                   onChange={(e) => setStoreInfoForm({ ...storeInfoForm, logo_url: e.target.value })}
-                  placeholder="https://exemplo.com/logo.png"
-                  className="mt-1.5 w-full rounded-md border border-border bg-background px-3 py-2 text-sm focus:border-neon focus:outline-none"
+                  placeholder="Ou cole a URL da imagem (ex: https://exemplo.com/logo.png)"
+                  className="mt-2 w-full rounded-md border border-border bg-background px-3 py-2 text-sm focus:border-neon focus:outline-none"
                 />
                 <p className="mt-1 text-[11px] text-muted-foreground">
-                  Se preenchido, substitui o texto do nome no topo pelo logotipo. Deixe em branco para usar o nome em texto estilizado.
+                  Envie uma imagem do seu computador ou cole uma URL. O arquivo é otimizado e salvo diretamente no banco de dados.
                 </p>
                 {storeInfoForm.logo_url && (
-                  <div className="mt-2 p-2 bg-background/50 rounded border border-border inline-block">
-                    <img src={storeInfoForm.logo_url} alt="Prévia do logo" className="h-8 max-w-[200px] object-contain" />
+                  <div className="mt-2.5 p-3 bg-background rounded-md border border-border inline-flex items-center gap-3">
+                    <img src={storeInfoForm.logo_url} alt="Prévia do logo" className="h-10 max-w-[220px] rounded object-contain" />
+                    <span className="text-[11px] text-muted-foreground">Prévia no cabeçalho</span>
                   </div>
                 )}
               </div>

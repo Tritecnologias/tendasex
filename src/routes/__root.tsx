@@ -19,6 +19,7 @@ import { WhatsAppFloat } from "@/components/WhatsAppFloat";
 import { AgeVerification } from "@/components/AgeVerification";
 import { BossMode } from "@/components/BossMode";
 import { Toaster } from "sonner";
+import { getStoreInfo } from "@/fns/settings";
 
 function NotFoundComponent() {
   return (
@@ -57,24 +58,43 @@ function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
 }
 
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
-  head: () => ({
-    meta: [
-      { charSet: "utf-8" },
-      { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "Secret Desire — Prazer com discrição" },
-      { name: "description", content: "Produtos eróticos selecionados para casais e solo. Embalagem 100% discreta. Entrega sigilosa em todo Brasil." },
-      { property: "og:title", content: "Secret Desire — Prazer com discrição" },
-      { property: "og:description", content: "Produtos eróticos selecionados. Embalagem discreta garantida." },
-      { property: "og:type", content: "website" },
-      { name: "rating", content: "adult" },
-    ],
-    links: [
-      { rel: "stylesheet", href: appCss },
-      { rel: "preconnect", href: "https://fonts.googleapis.com" },
-      { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
-      { rel: "stylesheet", href: "https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" },
-    ],
-  }),
+  loader: async ({ context }) => {
+    try {
+      const storeInfo = await context.queryClient.fetchQuery({
+        queryKey: ["store-info"],
+        queryFn: () => getStoreInfo(),
+        staleTime: 1000 * 60 * 5,
+      });
+      return { storeInfo };
+    } catch {
+      return { storeInfo: null };
+    }
+  },
+  head: ({ loaderData }) => {
+    const storeName = loaderData?.storeInfo?.name || "Secret Desire";
+    const tagline = loaderData?.storeInfo?.tagline || "Prazer com discrição";
+    const description =
+      loaderData?.storeInfo?.description ||
+      "Produtos eróticos selecionados para casais e solo. Embalagem 100% discreta. Entrega sigilosa em todo Brasil.";
+    return {
+      meta: [
+        { charSet: "utf-8" },
+        { name: "viewport", content: "width=device-width, initial-scale=1" },
+        { title: `${storeName} — ${tagline}` },
+        { name: "description", content: description },
+        { property: "og:title", content: `${storeName} — ${tagline}` },
+        { property: "og:description", content: description },
+        { property: "og:type", content: "website" },
+        { name: "rating", content: "adult" },
+      ],
+      links: [
+        { rel: "stylesheet", href: appCss },
+        { rel: "preconnect", href: "https://fonts.googleapis.com" },
+        { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
+        { rel: "stylesheet", href: "https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" },
+      ],
+    };
+  },
   shellComponent: RootShell,
   component: RootComponent,
   notFoundComponent: NotFoundComponent,
