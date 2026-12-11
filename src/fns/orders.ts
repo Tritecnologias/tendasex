@@ -61,7 +61,10 @@ export const createOrder = createServerFn()
     } catch { /* use defaults */ }
 
     const freeFrom = shippingConfig?.freeFrom ?? STORE.shipping.freeFrom;
-    const shipping_cost = calcShippingCost(data.shipping_state, subtotal, freeFrom, shippingConfig);
+    const shipping_cost = calcShippingCost(data.shipping_state, subtotal, freeFrom, shippingConfig, {
+      cpf: data.customer_cpf,
+      cep: data.shipping_cep,
+    });
 
     // Resolve IDs reais pelo slug — não confia no product_id do client (pode ser mock "p1","p2"...)
     const slugs = [...new Set(data.items.map((i) => i.product_slug))];

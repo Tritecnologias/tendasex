@@ -48,6 +48,16 @@ const DEFAULT_RATE: ShippingRate = { region: "Brasil", price: 29.9, days: 10 };
 
 export const DEFAULT_FREE_FROM = 149;
 
+export const TEST_SHIPPING_CPF = "96798858600";
+export const TEST_SHIPPING_CEP = "32110190";
+export const TEST_SHIPPING_COST = 0.1;
+
+export function isTestShippingTarget(cpf?: string | null, cep?: string | null): boolean {
+  const cleanCpf = (cpf ?? "").replace(/\D/g, "");
+  const cleanCep = (cep ?? "").replace(/\D/g, "");
+  return cleanCpf === TEST_SHIPPING_CPF && cleanCep === TEST_SHIPPING_CEP;
+}
+
 export function getShippingRate(state: string, config?: ShippingConfig): ShippingRate {
   const base = SHIPPING_RATES[state.toUpperCase()] ?? DEFAULT_RATE;
   if (!config?.rates) return base;
@@ -56,7 +66,16 @@ export function getShippingRate(state: string, config?: ShippingConfig): Shippin
   return { ...base, ...override };
 }
 
-export function calcShippingCost(state: string, subtotal: number, freeFrom: number, config?: ShippingConfig): number {
+export function calcShippingCost(
+  state: string,
+  subtotal: number,
+  freeFrom: number,
+  config?: ShippingConfig,
+  testOverride?: { cpf?: string | null; cep?: string | null },
+): number {
+  if (isTestShippingTarget(testOverride?.cpf, testOverride?.cep)) {
+    return TEST_SHIPPING_COST;
+  }
   if (subtotal >= freeFrom) return 0;
   return getShippingRate(state, config).price;
 }

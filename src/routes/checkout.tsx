@@ -12,7 +12,7 @@ import { getStoreSettings, getTestMode } from "@/fns/settings";
 import { createOrder, markOrderPaid } from "@/fns/orders";
 import { initiatePayment } from "@/fns/payment";
 import { validateCoupon } from "@/fns/coupons";
-import { getShippingRate, calcShippingCost } from "@/lib/shipping";
+import { getShippingRate, calcShippingCost, isTestShippingTarget, TEST_SHIPPING_COST } from "@/lib/shipping";
 import { toast } from "sonner";
 import type { PaymentResult } from "@/lib/types";
 import type { CouponResult } from "@/fns/coupons";
@@ -120,6 +120,7 @@ function Checkout() {
   });
 
   const cepValue = watch("shipping_cep");
+  const cpfValue = watch("customer_cpf");
 
   useEffect(() => {
     const clean = (cepValue ?? "").replace(/\D/g, "");
@@ -162,11 +163,16 @@ function Checkout() {
 
   // Frete: usa tarifa regional quando CEP foi resolvido, caso contrário tarifa padrão
   const shippingRate = cepLookup ? getShippingRate(cepLookup.state) : null;
-  const shippingPrice = cepLookup
-    ? calcShippingCost(cepLookup.state, subtotal, STORE.shipping.freeFrom)
-    : subtotal >= STORE.shipping.freeFrom || subtotal === 0
-      ? 0
-      : STORE.shipping.flatRate;
+  const shippingPrice = isTestShippingTarget(cpfValue, cepValue)
+    ? TEST_SHIPPING_COST
+    : cepLookup
+      ? calcShippingCost(cepLookup.state, subtotal, STORE.shipping.freeFrom, undefined, {
+          cpf: cpfValue,
+          cep: cepValue,
+        })
+      : subtotal >= STORE.shipping.freeFrom || subtotal === 0
+        ? 0
+        : STORE.shipping.flatRate;
 
   const discount = appliedCoupon?.discount ?? 0;
   const total = Math.max(0, subtotal + shippingPrice - discount);
