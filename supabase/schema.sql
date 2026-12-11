@@ -98,7 +98,7 @@ create table if not exists orders (
   total                 numeric(10,2) not null,
   -- pagamento
   payment_method        text not null check (payment_method in ('pix', 'credit_card', 'boleto')),
-  payment_gateway       text check (payment_gateway in ('mercadopago', 'stripe', 'pagseguro')),
+  payment_gateway       text check (payment_gateway in ('mercadopago', 'stripe', 'pagseguro', 'pagarme')),
   payment_status        text not null default 'pending'
     check (payment_status in ('pending', 'paid', 'failed', 'refunded', 'cancelled')),
   payment_id            text,

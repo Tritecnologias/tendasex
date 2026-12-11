@@ -10,6 +10,75 @@ function devApiAuthPlugin(env: Record<string, string>): Plugin {
     name: "dev-api-auth-plugin",
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
+        if (req.url?.startsWith("/api/webhooks/pagarme") && req.method === "POST") {
+          try {
+            const chunks: Buffer[] = [];
+            for await (const chunk of req) {
+              chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+            }
+            const event = chunks.length > 0 ? JSON.parse(Buffer.concat(chunks).toString()) : {};
+            const type = event.type as string | undefined;
+            const data = (event.data ?? {}) as Record<string, any>;
+
+            const statusMap: Record<string, string> = {
+              "order.paid": "paid",
+              "charge.paid": "paid",
+              "order.payment_failed": "failed",
+              "charge.payment_failed": "failed",
+              "order.canceled": "cancelled",
+              "charge.refunded": "refunded",
+            };
+            const paymentStatus = type ? statusMap[type] : undefined;
+
+            if (!paymentStatus) {
+              res.statusCode = 200;
+              res.setHeader("Content-Type", "application/json");
+              res.end(JSON.stringify({ ignored: true, type }));
+              return;
+            }
+
+            const supabaseUrl = env.SUPABASE_URL || env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || "";
+            const serviceKey = env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+            const db = createClient(supabaseUrl, serviceKey, {
+              auth: { persistSession: false, autoRefreshToken: false },
+            });
+
+            const orderId = data.metadata?.order_id || data.order?.metadata?.order_id || data.code || data.order?.code;
+            const paymentId = data.payment_link?.id || data.order?.payment_link?.id || data.order?.id || data.id;
+
+            let order: { id: string; payment_status: string } | null = null;
+            if (orderId) {
+              const { data: found } = await db.from("orders").select("id, payment_status").eq("id", orderId).maybeSingle();
+              order = found;
+            }
+            if (!order && paymentId) {
+              const { data: found } = await db.from("orders").select("id, payment_status").eq("payment_id", String(paymentId)).maybeSingle();
+              order = found;
+            }
+
+            if (order && order.payment_status !== "paid") {
+              const updateData: Record<string, string> = {
+                payment_status: paymentStatus,
+                updated_at: new Date().toISOString(),
+              };
+              if (paymentStatus === "paid") {
+                updateData.status = "confirmed";
+              }
+              await db.from("orders").update(updateData).eq("id", order.id);
+            }
+
+            res.statusCode = 200;
+            res.setHeader("Content-Type", "application/json");
+            res.end(JSON.stringify({ ok: true }));
+            return;
+          } catch {
+            res.statusCode = 500;
+            res.setHeader("Content-Type", "application/json");
+            res.end(JSON.stringify({ error: "Erro interno" }));
+            return;
+          }
+        }
+
         if (!req.url?.startsWith("/api/auth/")) {
           return next();
         }

@@ -87,6 +87,17 @@ function Checkout() {
   const [paymentResult, setPaymentResult] = useState<PaymentResult | null>(null);
   const [copied, setCopied] = useState(false);
 
+  // ── Cartão transparente (Pagar.me) ───────────────────────────────────────
+  const pagarmePublicKey = import.meta.env.VITE_PAGARME_PUBLIC_KEY as string | undefined;
+  const hasTransparentCard = Boolean(
+    pagarmePublicKey && pagarmePublicKey.startsWith("pk_") && !pagarmePublicKey.includes("xxxx"),
+  );
+  const [cardNumber, setCardNumber] = useState("");
+  const [cardHolder, setCardHolder] = useState("");
+  const [cardExpiry, setCardExpiry] = useState("");
+  const [cardCvv, setCardCvv] = useState("");
+  const [cardInstallments, setCardInstallments] = useState(1);
+
   // ── Cupom ────────────────────────────────────────────────────────────────
   const [couponInput, setCouponInput] = useState("");
   const [couponLoading, setCouponLoading] = useState(false);
@@ -211,6 +222,42 @@ function Checkout() {
       // Para test_pix, enviamos "pix" como payment_method real no banco
       const serverPaymentMethod = effectiveMethod === "test_pix" ? "pix" : effectiveMethod;
 
+      // ── Tokenização de cartão (checkout transparente Pagar.me) ──────────
+      let cardToken: string | undefined;
+      if (effectiveMethod === "credit_card" && hasTransparentCard && pagarmePublicKey) {
+        const cleanNumber = cardNumber.replace(/\D/g, "");
+        const [expMonthStr, expYearStr] = cardExpiry.replace(/\s/g, "").split("/");
+        const expMonth = Number(expMonthStr);
+        const expYear = expYearStr?.length === 2 ? Number(`20${expYearStr}`) : Number(expYearStr);
+        if (cleanNumber.length < 13 || !cardHolder.trim() || !expMonth || !expYear || cardCvv.trim().length < 3) {
+          toast.error("Preencha todos os dados do cartão de crédito.");
+          setLoading(false);
+          return;
+        }
+        const tokenBase = pagarmePublicKey.startsWith("pk_test_")
+          ? "https://sdx-api.pagar.me/core/v5"
+          : "https://api.pagar.me/core/v5";
+        const tokenRes = await fetch(`${tokenBase}/tokens?appId=${encodeURIComponent(pagarmePublicKey)}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            type: "card",
+            card: {
+              number: cleanNumber,
+              holder_name: cardHolder.trim().toUpperCase(),
+              exp_month: expMonth,
+              exp_year: expYear,
+              cvv: cardCvv.trim(),
+            },
+          }),
+        });
+        const tokenData = await tokenRes.json();
+        if (!tokenRes.ok || !tokenData.id) {
+          throw new Error(tokenData.message || "Dados do cartão inválidos.");
+        }
+        cardToken = tokenData.id as string;
+      }
+
       const order = await createOrder({
         data: {
           ...values,
@@ -237,11 +284,21 @@ function Checkout() {
         return;
       }
 
-      const result = await initiatePayment({ data: order.id });
+      const result = await initiatePayment({
+        data: cardToken
+          ? { orderId: order.id, cardToken, installments: cardInstallments }
+          : order.id,
+      });
 
       if (result.redirectUrl) {
         clear();
         window.location.href = result.redirectUrl;
+        return;
+      }
+
+      if (result.status === "paid" || result.status === "processing") {
+        clear();
+        window.location.href = `/sucesso?id=${order.id}`;
         return;
       }
 
@@ -419,13 +476,73 @@ function Checkout() {
             {enabledMethods.length > 0 && (
               <div className="mt-4 rounded-md border border-border bg-background/30 px-4 py-3 text-sm text-muted-foreground">
                 {paymentMethod === "pix" && "QR Code gerado ao confirmar. Válido por 30 minutos."}
-                {paymentMethod === "credit_card" && "Você será redirecionado para o checkout seguro do gateway de pagamento."}
+                {paymentMethod === "credit_card" &&
+                  (hasTransparentCard
+                    ? "Preencha os dados do cartão abaixo para pagar sem sair da loja."
+                    : "Você será redirecionado para o checkout seguro do gateway de pagamento.")}
                 {paymentMethod === "boleto" && "Boleto gerado ao confirmar. Prazo de vencimento: 3 dias úteis."}
                 {paymentMethod === "test_pix" && (
                   <span className="text-yellow-400">
                     ⚡ O pedido será criado e o pagamento confirmado automaticamente. Nenhum gateway é acionado.
                   </span>
                 )}
+              </div>
+            )}
+
+            {paymentMethod === "credit_card" && hasTransparentCard && (
+              <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                <Field label="Número do cartão">
+                  <input
+                    value={cardNumber}
+                    onChange={(e) => setCardNumber(e.target.value)}
+                    placeholder="0000 0000 0000 0000"
+                    inputMode="numeric"
+                    maxLength={19}
+                    className={inputCls}
+                  />
+                </Field>
+                <Field label="Nome impresso no cartão">
+                  <input
+                    value={cardHolder}
+                    onChange={(e) => setCardHolder(e.target.value)}
+                    placeholder="NOME COMO NO CARTAO"
+                    className={inputCls}
+                  />
+                </Field>
+                <div className="grid grid-cols-2 gap-3">
+                  <Field label="Validade (MM/AA)">
+                    <input
+                      value={cardExpiry}
+                      onChange={(e) => setCardExpiry(e.target.value)}
+                      placeholder="12/30"
+                      maxLength={7}
+                      className={inputCls}
+                    />
+                  </Field>
+                  <Field label="CVV">
+                    <input
+                      value={cardCvv}
+                      onChange={(e) => setCardCvv(e.target.value)}
+                      placeholder="123"
+                      inputMode="numeric"
+                      maxLength={4}
+                      className={inputCls}
+                    />
+                  </Field>
+                </div>
+                <Field label="Parcelas">
+                  <select
+                    value={cardInstallments}
+                    onChange={(e) => setCardInstallments(Number(e.target.value))}
+                    className={inputCls}
+                  >
+                    {[1, 2, 3, 4, 5, 6].map((n) => (
+                      <option key={n} value={n}>
+                        {n}x de {formatBRL(total / n)} {n === 1 ? "(à vista)" : "sem juros"}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
               </div>
             )}
           </Section>
@@ -572,7 +689,11 @@ function PaymentPanel({ result, copied, onCopy }: { result: PaymentResult; copie
         <div className="mt-8 rounded-lg border border-border bg-card p-6">
           {result.qrCodeBase64 ? (
             <img
-              src={`data:image/png;base64,${result.qrCodeBase64}`}
+              src={
+                result.qrCodeBase64.startsWith("http") || result.qrCodeBase64.startsWith("data:")
+                  ? result.qrCodeBase64
+                  : `data:image/png;base64,${result.qrCodeBase64}`
+              }
               alt="QR Code Pix"
               className="mx-auto h-48 w-48 rounded-md"
             />

@@ -199,6 +199,76 @@ const server = createServer(async (req, res) => {
     }
   }
 
+  // Webhook Pagar.me v5
+  if (req.url?.startsWith("/api/webhooks/pagarme") && req.method === "POST") {
+    try {
+      const bodyRaw = await new Promise((resolve) => {
+        const chunks = [];
+        req.on("data", (chunk) => chunks.push(chunk));
+        req.on("end", () => resolve(Buffer.concat(chunks).toString()));
+      });
+      const event = JSON.parse(bodyRaw || "{}");
+      const type = event.type;
+      const data = event.data || {};
+
+      const statusMap = {
+        "order.paid": "paid",
+        "charge.paid": "paid",
+        "order.payment_failed": "failed",
+        "charge.payment_failed": "failed",
+        "order.canceled": "cancelled",
+        "charge.refunded": "refunded",
+      };
+      const paymentStatus = statusMap[type];
+
+      if (!paymentStatus) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ignored: true, type }));
+        return;
+      }
+
+      const supabaseUrl = process.env.SUPABASE_URL || "";
+      const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+      const { createClient } = await import("@supabase/supabase-js");
+      const db = createClient(supabaseUrl, serviceKey, {
+        auth: { persistSession: false, autoRefreshToken: false },
+      });
+
+      const orderId = data.metadata?.order_id || data.order?.metadata?.order_id || data.code || data.order?.code;
+      const paymentId = data.payment_link?.id || data.order?.payment_link?.id || data.order?.id || data.id;
+
+      let order = null;
+      if (orderId) {
+        const { data: found } = await db.from("orders").select("id, payment_status").eq("id", orderId).maybeSingle();
+        order = found;
+      }
+      if (!order && paymentId) {
+        const { data: found } = await db.from("orders").select("id, payment_status").eq("payment_id", String(paymentId)).maybeSingle();
+        order = found;
+      }
+
+      if (order && order.payment_status !== "paid") {
+        const updateData = {
+          payment_status: paymentStatus,
+          updated_at: new Date().toISOString(),
+        };
+        if (paymentStatus === "paid") {
+          updateData.status = "confirmed";
+        }
+        await db.from("orders").update(updateData).eq("id", order.id);
+      }
+
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true }));
+      return;
+    } catch (e) {
+      console.error("[webhook-pagarme] Error:", e.message);
+      res.writeHead(500, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "Erro interno" }));
+      return;
+    }
+  }
+
   // Custom API endpoints (bypass TanStack Start handler)
   if (req.url?.startsWith("/api/auth/")) {
     try {

@@ -88,7 +88,7 @@ export type Order = {
   shipping_cost: number;
   total: number;
   payment_method: "pix" | "credit_card" | "boleto";
-  payment_gateway: "mercadopago" | "stripe" | "pagseguro" | null;
+  payment_gateway: "mercadopago" | "stripe" | "pagseguro" | "pagarme" | null;
   payment_status: "pending" | "paid" | "failed" | "refunded" | "cancelled";
   payment_id: string | null;
   payment_url: string | null;
@@ -104,7 +104,7 @@ export type Order = {
 };
 
 export type PaymentMethod = "pix" | "credit_card" | "boleto";
-export type PaymentGateway = "mercadopago" | "stripe" | "pagseguro";
+export type PaymentGateway = "mercadopago" | "stripe" | "pagseguro" | "pagarme";
 
 export type Coupon = {
   id: string;
