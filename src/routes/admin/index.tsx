@@ -8,7 +8,7 @@ import {
 import {
   Package, ShoppingBag, DollarSign, Clock, LayoutDashboard, PackageSearch,
   ChevronRight, Tag, Settings, Users, AlertTriangle, Image, Home, Star,
-  BarChart2, TrendingUp, TrendingDown, Minus, Award, ReceiptText,
+  BarChart2, TrendingUp, TrendingDown, Minus, Award, ReceiptText, ShieldCheck,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { useOrderNotif } from "@/lib/order-notifications";
@@ -433,6 +433,7 @@ export function AdminLayout({ title, children }: { title: string; children: Reac
           <SideLink to="/admin/avaliacoes" icon={Star} label="Avaliações" />
           <SideLink to="/admin/relatorio" icon={BarChart2} label="Relatório" />
           <SideLink to="/admin/banners" icon={Image} label="Banners" />
+          <SideLink to="/admin/usuarios" icon={ShieldCheck} label="Usuários" />
           <SideLink to="/admin/configuracoes" icon={Settings} label="Configurações" />
         </nav>
         <div className="border-t border-border px-5 py-4">

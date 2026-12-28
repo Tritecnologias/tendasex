@@ -23,6 +23,7 @@ import { Route as AdminIndexRouteImport } from './routes/admin/index'
 import { Route as ProdutoSlugRouteImport } from './routes/produto.$slug'
 import { Route as ContaPedidosRouteImport } from './routes/conta/pedidos'
 import { Route as ContaFavoritosRouteImport } from './routes/conta/favoritos'
+import { Route as AdminUsuariosIndexRouteImport } from './routes/admin/usuarios/index'
 import { Route as AdminRelatorioIndexRouteImport } from './routes/admin/relatorio/index'
 import { Route as AdminProdutosIndexRouteImport } from './routes/admin/produtos/index'
 import { Route as AdminPedidosIndexRouteImport } from './routes/admin/pedidos/index'
@@ -106,6 +107,11 @@ const ContaPedidosRoute = ContaPedidosRouteImport.update({
 const ContaFavoritosRoute = ContaFavoritosRouteImport.update({
   id: '/conta/favoritos',
   path: '/conta/favoritos',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminUsuariosIndexRoute = AdminUsuariosIndexRouteImport.update({
+  id: '/admin/usuarios/',
+  path: '/admin/usuarios/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AdminRelatorioIndexRoute = AdminRelatorioIndexRouteImport.update({
@@ -208,6 +214,7 @@ export interface FileRoutesByFullPath {
   '/admin/pedidos/': typeof AdminPedidosIndexRoute
   '/admin/produtos/': typeof AdminProdutosIndexRoute
   '/admin/relatorio/': typeof AdminRelatorioIndexRoute
+  '/admin/usuarios/': typeof AdminUsuariosIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -238,6 +245,7 @@ export interface FileRoutesByTo {
   '/admin/pedidos': typeof AdminPedidosIndexRoute
   '/admin/produtos': typeof AdminProdutosIndexRoute
   '/admin/relatorio': typeof AdminRelatorioIndexRoute
+  '/admin/usuarios': typeof AdminUsuariosIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -269,6 +277,7 @@ export interface FileRoutesById {
   '/admin/pedidos/': typeof AdminPedidosIndexRoute
   '/admin/produtos/': typeof AdminProdutosIndexRoute
   '/admin/relatorio/': typeof AdminRelatorioIndexRoute
+  '/admin/usuarios/': typeof AdminUsuariosIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -301,6 +310,7 @@ export interface FileRouteTypes {
     | '/admin/pedidos/'
     | '/admin/produtos/'
     | '/admin/relatorio/'
+    | '/admin/usuarios/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -331,6 +341,7 @@ export interface FileRouteTypes {
     | '/admin/pedidos'
     | '/admin/produtos'
     | '/admin/relatorio'
+    | '/admin/usuarios'
   id:
     | '__root__'
     | '/'
@@ -361,6 +372,7 @@ export interface FileRouteTypes {
     | '/admin/pedidos/'
     | '/admin/produtos/'
     | '/admin/relatorio/'
+    | '/admin/usuarios/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -392,6 +404,7 @@ export interface RootRouteChildren {
   AdminPedidosIndexRoute: typeof AdminPedidosIndexRoute
   AdminProdutosIndexRoute: typeof AdminProdutosIndexRoute
   AdminRelatorioIndexRoute: typeof AdminRelatorioIndexRoute
+  AdminUsuariosIndexRoute: typeof AdminUsuariosIndexRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -492,6 +505,13 @@ declare module '@tanstack/react-router' {
       path: '/conta/favoritos'
       fullPath: '/conta/favoritos'
       preLoaderRoute: typeof ContaFavoritosRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin/usuarios/': {
+      id: '/admin/usuarios/'
+      path: '/admin/usuarios'
+      fullPath: '/admin/usuarios/'
+      preLoaderRoute: typeof AdminUsuariosIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/admin/relatorio/': {
@@ -624,6 +644,7 @@ const rootRouteChildren: RootRouteChildren = {
   AdminPedidosIndexRoute: AdminPedidosIndexRoute,
   AdminProdutosIndexRoute: AdminProdutosIndexRoute,
   AdminRelatorioIndexRoute: AdminRelatorioIndexRoute,
+  AdminUsuariosIndexRoute: AdminUsuariosIndexRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
