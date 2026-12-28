@@ -202,6 +202,18 @@ const server = createServer(async (req, res) => {
   // Webhook Pagar.me v5
   if (req.url?.startsWith("/api/webhooks/pagarme") && req.method === "POST") {
     try {
+      // 1. Validação opcional de Basic Auth (se configurada no Coolify + Pagar.me)
+      const whUser = process.env.PAGARME_WEBHOOK_USER;
+      const whPass = process.env.PAGARME_WEBHOOK_PASS;
+      if (whUser && whPass) {
+        const expected = "Basic " + Buffer.from(`${whUser}:${whPass}`).toString("base64");
+        if (req.headers.authorization !== expected) {
+          res.writeHead(401, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "Unauthorized" }));
+          return;
+        }
+      }
+
       const bodyRaw = await new Promise((resolve) => {
         const chunks = [];
         req.on("data", (chunk) => chunks.push(chunk));
@@ -234,20 +246,66 @@ const server = createServer(async (req, res) => {
         auth: { persistSession: false, autoRefreshToken: false },
       });
 
-      const orderId = data.metadata?.order_id || data.order?.metadata?.order_id || data.code || data.order?.code;
-      const paymentId = data.payment_link?.id || data.order?.payment_link?.id || data.order?.id || data.id;
+      const rawOrderId = data.metadata?.order_id || data.order?.metadata?.order_id || data.code || data.order?.code;
+      const isUuid = typeof rawOrderId === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawOrderId);
+      const candidatePaymentIds = [
+        data.payment_link?.id,
+        data.payment_link_id,
+        data.order?.payment_link?.id,
+        data.order?.payment_link_id,
+        data.code,
+        data.order?.code,
+        data.order?.id,
+        data.id,
+      ]
+        .filter((v) => typeof v === "string" && v.length > 0);
 
       let order = null;
-      if (orderId) {
-        const { data: found } = await db.from("orders").select("id, payment_status").eq("id", orderId).maybeSingle();
+      if (isUuid) {
+        const { data: found } = await db.from("orders").select("id, payment_status").eq("id", rawOrderId).maybeSingle();
         order = found;
       }
-      if (!order && paymentId) {
-        const { data: found } = await db.from("orders").select("id, payment_status").eq("payment_id", String(paymentId)).maybeSingle();
+      if (!order && candidatePaymentIds.length > 0) {
+        const { data: found } = await db.from("orders").select("id, payment_status").in("payment_id", candidatePaymentIds).maybeSingle();
         order = found;
       }
 
-      if (order && order.payment_status !== "paid") {
+      // Pedido de outra loja (ex: tendasex.com.br) — ignora sem salvar nem logar dados de cliente
+      if (!order) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ignored: true, reason: "order_not_found" }));
+        return;
+      }
+
+      // 2. Confirmação server-to-server na API do Pagar.me (garante que o aviso é autêntico)
+      const pagarmeSecret = process.env.PAGARME_SECRET_KEY;
+      const pagarmeOrderId = data.order?.id || (typeof data.id === "string" && data.id.startsWith("or_") ? data.id : null);
+      const pagarmeChargeId = typeof data.id === "string" && data.id.startsWith("ch_") ? data.id : null;
+      if (pagarmeSecret && (pagarmeOrderId || pagarmeChargeId)) {
+        const base = pagarmeSecret.startsWith("sk_test_")
+          ? "https://sdx-api.pagar.me/core/v5"
+          : "https://api.pagar.me/core/v5";
+        const resourcePath = pagarmeOrderId ? `/orders/${pagarmeOrderId}` : `/charges/${pagarmeChargeId}`;
+        const verifyRes = await fetch(`${base}${resourcePath}`, {
+          headers: { Authorization: "Basic " + Buffer.from(`${pagarmeSecret}:`).toString("base64") },
+        });
+        if (!verifyRes.ok) {
+          res.writeHead(401, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "Could not verify event with Pagar.me" }));
+          return;
+        }
+        const verified = await verifyRes.json();
+        const expectedRemoteStatus = paymentStatus === "paid" ? "paid" : paymentStatus === "cancelled" ? "canceled" : verified.status;
+        if (paymentStatus === "paid" && verified.status !== expectedRemoteStatus) {
+          res.writeHead(400, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "Payment status mismatch" }));
+          return;
+        }
+      }
+
+      console.log("[webhook-pagarme]", type, { orderId: order.id, paymentStatus });
+
+      if (order.payment_status !== "paid") {
         const updateData = {
           payment_status: paymentStatus,
           updated_at: new Date().toISOString(),
