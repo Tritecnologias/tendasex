@@ -4,7 +4,7 @@ import { createSupabaseAdmin } from "@/lib/supabase";
 import type { Order, CreateOrderInput } from "@/lib/types";
 import { STORE } from "@/lib/store";
 import { calcShippingCost, DEFAULT_FREE_FROM, SHIPPING_RATES, type ShippingConfig } from "@/lib/shipping";
-import { sendOrderConfirmation, sendStatusUpdate } from "@/fns/email";
+import { sendOrderConfirmation, sendAdminNewOrderEmail, sendStatusUpdate } from "@/fns/email";
 
 function generateOrderNumber() {
   const ts = Date.now().toString(36).toUpperCase();
@@ -181,6 +181,7 @@ export const createOrder = createServerFn()
       total_price: item.unit_price * item.quantity,
     })) } as Order;
     sendOrderConfirmation(fullOrder).catch((e) => console.error("[email] confirmação:", e));
+    sendAdminNewOrderEmail(fullOrder).catch((e) => console.error("[email] alerta admin:", e));
 
     return order as Order;
   });

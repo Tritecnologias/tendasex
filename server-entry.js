@@ -262,11 +262,11 @@ const server = createServer(async (req, res) => {
 
       let order = null;
       if (isUuid) {
-        const { data: found } = await db.from("orders").select("id, payment_status").eq("id", rawOrderId).maybeSingle();
+        const { data: found } = await db.from("orders").select("id, order_number, payment_status").eq("id", rawOrderId).maybeSingle();
         order = found;
       }
       if (!order && candidatePaymentIds.length > 0) {
-        const { data: found } = await db.from("orders").select("id, payment_status").in("payment_id", candidatePaymentIds).maybeSingle();
+        const { data: found } = await db.from("orders").select("id, order_number, payment_status").in("payment_id", candidatePaymentIds).maybeSingle();
         order = found;
       }
 
@@ -314,6 +314,27 @@ const server = createServer(async (req, res) => {
           updateData.status = "confirmed";
         }
         await db.from("orders").update(updateData).eq("id", order.id);
+
+        // Notifica admin via Resend quando o pagamento for confirmado
+        const resendKey = process.env.RESEND_API_KEY;
+        if (paymentStatus === "paid" && resendKey && !resendKey.includes("xxxx")) {
+          const adminEmail = process.env.ADMIN_ORDER_EMAIL || "tendasex@gmail.com";
+          const from = process.env.EMAIL_FROM || "Tenda Sex <onboarding@resend.dev>";
+          const appUrl = (process.env.APP_URL || "https://tendasex.com").replace(/\/$/, "");
+          fetch("https://api.resend.com/emails", {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${resendKey}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              from,
+              to: [adminEmail],
+              subject: `✅ Pagamento confirmado — Pedido #${order.order_number || order.id}`,
+              html: `<p>O pagamento do pedido <strong>#${order.order_number || order.id}</strong> foi confirmado via Pagar.me.</p><p><a href="${appUrl}/admin/pedidos/${order.id}">Abrir pedido no painel →</a></p>`,
+            }),
+          }).catch((e) => console.error("[webhook-pagarme] Resend error:", e.message));
+        }
       }
 
       res.writeHead(200, { "Content-Type": "application/json" });

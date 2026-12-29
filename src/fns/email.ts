@@ -44,10 +44,33 @@ async function getTransporter(): Promise<Transporter> {
 
 // ─── Função de envio ──────────────────────────────────────────────────────────
 
-const FROM = process.env.EMAIL_FROM ?? "Secret Desire <noreply@secretdesire.com.br>";
+const APP_URL = (process.env.APP_URL || "https://tendasex.com").replace(/\/$/, "");
+const ADMIN_ORDER_EMAIL = process.env.ADMIN_ORDER_EMAIL || "tendasex@gmail.com";
+const FROM =
+  process.env.EMAIL_FROM ??
+  (process.env.RESEND_API_KEY ? "Tenda Sex <onboarding@resend.dev>" : "Tenda Sex <noreply@tendasex.com>");
 
 async function sendEmail(to: string, subject: string, html: string): Promise<void> {
   try {
+    const resendKey = process.env.RESEND_API_KEY;
+    if (resendKey && !resendKey.includes("xxxx")) {
+      const res = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${resendKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ from: FROM, to: [to], subject, html }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        console.error(`[mailer:resend] ❌  Erro ao enviar para ${to}:`, data);
+        return;
+      }
+      console.log(`[mailer:resend] ✅  Email enviado para ${to} (${data.id})`);
+      return;
+    }
+
     const transport = await getTransporter();
     const info = await transport.sendMail({ from: FROM, to, subject, html });
 
@@ -85,7 +108,7 @@ function emailLayout(title: string, body: string): string {
                 <tr>
                   <td style="background:${BRAND_HEX};width:10px;height:10px;border-radius:50%;vertical-align:middle;"></td>
                   <td style="padding-left:8px;font-size:20px;font-weight:700;letter-spacing:-0.5px;color:#fff;vertical-align:middle;">
-                    Secret Desire
+                    Tenda Sex
                   </td>
                 </tr>
               </table>
@@ -102,7 +125,7 @@ function emailLayout(title: string, body: string): string {
           <!-- Footer -->
           <tr>
             <td style="padding:24px 0 0 0;text-align:center;font-size:12px;color:#555;">
-              © 2026 Secret Desire · Aromas que marcam.
+              © 2026 Tenda Sex · Todos os direitos reservados.
               <br />
               Você está recebendo este e-mail porque realizou uma compra em nosso site.
             </td>
@@ -212,14 +235,75 @@ export async function sendOrderConfirmation(order: Order): Promise<void> {
 
     <p style="margin:28px 0 0 0;font-size:14px;color:#737373;line-height:1.6;">
       Você pode acompanhar o status do pedido acessando
-      <a href="https://Secret Desire.com.br/conta/pedidos" style="color:${BRAND_HEX};text-decoration:none;">Meus pedidos</a>.
+      <a href="${APP_URL}/conta/pedidos" style="color:${BRAND_HEX};text-decoration:none;">Meus pedidos</a>.
       Em caso de dúvidas, responda este e-mail.
     </p>`;
 
   await sendEmail(
     order.customer_email,
-    `Pedido #${order.order_number} recebido — SD Comércio`,
+    `Pedido #${order.order_number} recebido — Tenda Sex`,
     emailLayout(`Pedido #${order.order_number} recebido`, body),
+  );
+}
+
+// ─── Notificação de novo pedido → Admin (tendasex@gmail.com) ─────────────────
+
+export async function sendAdminNewOrderEmail(order: Order): Promise<void> {
+  const paymentMethodLabel: Record<string, string> = {
+    pix: "Pix",
+    credit_card: "Cartão de crédito",
+    boleto: "Boleto bancário",
+  };
+
+  const body = `
+    <h1 style="margin:0 0 6px 0;font-size:22px;font-weight:700;color:#fff;">
+      🛍️ Novo pedido realizado!
+    </h1>
+    <p style="margin:0 0 20px 0;font-size:14px;color:#a3a3a3;">
+      Um novo pedido foi registrado na loja.
+    </p>
+
+    <table width="100%" cellpadding="0" cellspacing="0" style="background:#1a1a1a;border-radius:8px;padding:16px;margin-bottom:16px;">
+      <tr>
+        <td>
+          <p style="margin:0 0 4px 0;font-size:11px;text-transform:uppercase;letter-spacing:1px;color:#555;">Pedido</p>
+          <p style="margin:0;font-size:20px;font-weight:700;color:${BRAND_HEX};font-family:monospace;">#${order.order_number}</p>
+        </td>
+        <td style="text-align:right;vertical-align:top;">
+          <p style="margin:0 0 4px 0;font-size:11px;text-transform:uppercase;letter-spacing:1px;color:#555;">Pagamento</p>
+          <p style="margin:0;font-size:14px;color:#e5e5e5;">${paymentMethodLabel[order.payment_method] ?? order.payment_method}</p>
+        </td>
+      </tr>
+    </table>
+
+    <table width="100%" cellpadding="0" cellspacing="0" style="background:#1a1a1a;border-radius:8px;padding:16px;margin-bottom:4px;">
+      <tr>
+        <td>
+          <p style="margin:0 0 6px 0;font-size:11px;text-transform:uppercase;letter-spacing:1px;color:#555;">Cliente</p>
+          <p style="margin:0;font-size:14px;color:#e5e5e5;line-height:1.6;">
+            <strong>${order.customer_name}</strong><br />
+            E-mail: ${order.customer_email}<br />
+            Telefone: ${order.customer_phone ?? "—"}<br />
+            CPF: ${order.customer_cpf ?? "—"}
+          </p>
+        </td>
+      </tr>
+    </table>
+
+    ${itemsTable(order)}
+    ${addressBlock(order)}
+
+    <p style="margin:24px 0 0 0;text-align:center;">
+      <a href="${APP_URL}/admin/pedidos/${order.id}"
+         style="display:inline-block;background:${BRAND_HEX};color:#000;font-weight:700;padding:12px 24px;border-radius:6px;text-decoration:none;font-size:14px;">
+        Abrir pedido no painel →
+      </a>
+    </p>`;
+
+  await sendEmail(
+    ADMIN_ORDER_EMAIL,
+    `Novo pedido #${order.order_number} — ${formatBRL(order.total)} (${order.customer_name})`,
+    emailLayout(`Novo pedido #${order.order_number}`, body),
   );
 }
 
@@ -258,7 +342,7 @@ export async function sendBackInStockEmail(
   productName: string,
   productSlug: string,
 ): Promise<void> {
-  const productUrl = `https://secretdesire.com.br/produto/${productSlug}`;
+  const productUrl = `${APP_URL}/produto/${productSlug}`;
 
   const body = `
     <h1 style="margin:0 0 6px 0;font-size:24px;font-weight:700;color:#fff;">
@@ -350,7 +434,7 @@ export async function sendStatusUpdate(order: Order): Promise<void> {
     ${trackingBlock}
 
     <p style="margin:28px 0 0 0;font-size:14px;color:#737373;">
-      <a href="https://Secret Desire.com.br/conta/pedidos" style="color:${BRAND_HEX};text-decoration:none;">Ver meus pedidos →</a>
+      <a href="${APP_URL}/conta/pedidos" style="color:${BRAND_HEX};text-decoration:none;">Ver meus pedidos →</a>
     </p>`;
 
   await sendEmail(
@@ -389,7 +473,7 @@ export async function sendLowStockAlert(
     </table>
 
     <p style="margin:0;">
-      <a href="https://Secret Desire.com.br/admin/produtos"
+      <a href="${APP_URL}/admin/produtos"
          style="display:inline-block;background:${BRAND_HEX};color:#000;font-weight:700;padding:12px 24px;border-radius:6px;text-decoration:none;font-size:14px;">
         Gerenciar estoque →
       </a>
