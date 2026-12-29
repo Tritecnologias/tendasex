@@ -1,10 +1,10 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Users, UserPlus, ShieldCheck, User as UserIcon, Eye, EyeOff, Trash2, Loader2 } from "lucide-react";
+import { Users, UserPlus, ShieldCheck, User as UserIcon, Eye, EyeOff, Trash2, Loader2, Crown } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
-import { listAdminUsers, createAdminUser, updateUserRole, deleteAdminUser } from "@/fns/users";
+import { listAdminUsers, createAdminUser, updateUserRole, deleteAdminUser, isSuperAdminEmail } from "@/fns/users";
 import { AdminLayout } from "@/routes/admin/index";
 
 export const Route = createFileRoute("/admin/usuarios/")({
@@ -191,6 +191,11 @@ function AdminUsers() {
             <div className="divide-y divide-border rounded-lg border border-border overflow-hidden">
               {usersList.map((u) => {
                 const isSelf = u.id === user?.id;
+                const actorIsSuper = isSuperAdminEmail(user?.email);
+                const isLocked =
+                  isSelf ||
+                  u.isSuperAdmin ||
+                  (u.role === "admin" && !actorIsSuper);
                 return (
                   <div
                     key={u.id}
@@ -199,12 +204,16 @@ function AdminUsers() {
                     <div className="flex items-center gap-3 min-w-0">
                       <div
                         className={`flex h-9 w-9 flex-none items-center justify-center rounded-full ${
-                          u.role === "admin"
-                            ? "bg-neon/15 text-neon"
-                            : "bg-secondary text-muted-foreground"
+                          u.isSuperAdmin
+                            ? "bg-amber-500/20 text-amber-400"
+                            : u.role === "admin"
+                              ? "bg-neon/15 text-neon"
+                              : "bg-secondary text-muted-foreground"
                         }`}
                       >
-                        {u.role === "admin" ? (
+                        {u.isSuperAdmin ? (
+                          <Crown className="h-4 w-4" />
+                        ) : u.role === "admin" ? (
                           <ShieldCheck className="h-4 w-4" />
                         ) : (
                           <UserIcon className="h-4 w-4" />
@@ -213,6 +222,11 @@ function AdminUsers() {
                       <div className="min-w-0">
                         <p className="text-sm font-semibold truncate">
                           {u.name}
+                          {u.isSuperAdmin && (
+                            <span className="ml-2 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-400">
+                              Super Admin
+                            </span>
+                          )}
                           {isSelf && (
                             <span className="ml-2 rounded bg-neon/15 px-1.5 py-0.5 text-[10px] font-bold text-neon">
                               Você
@@ -226,7 +240,14 @@ function AdminUsers() {
                     <div className="flex items-center gap-2">
                       <select
                         value={u.role}
-                        disabled={isSelf || updateRoleMut.isPending}
+                        disabled={isLocked || updateRoleMut.isPending}
+                        title={
+                          u.isSuperAdmin
+                            ? "Super Admin não pode ter o papel alterado"
+                            : u.role === "admin" && !actorIsSuper
+                              ? "Apenas o Super Admin pode alterar outros administradores"
+                              : undefined
+                        }
                         onChange={(e) =>
                           updateRoleMut.mutate({
                             userId: u.id,
@@ -241,13 +262,21 @@ function AdminUsers() {
 
                       <button
                         type="button"
-                        disabled={isSelf || deleteUserMut.isPending}
+                        disabled={isLocked || deleteUserMut.isPending}
                         onClick={() => {
                           if (window.confirm(`Excluir o usuário "${u.name}" (${u.email})?`)) {
                             deleteUserMut.mutate(u.id);
                           }
                         }}
-                        title={isSelf ? "Você não pode excluir sua própria conta" : "Excluir usuário"}
+                        title={
+                          isSelf
+                            ? "Você não pode excluir sua própria conta"
+                            : u.isSuperAdmin
+                              ? "O Super Admin não pode ser excluído"
+                              : u.role === "admin" && !actorIsSuper
+                                ? "Apenas o Super Admin pode excluir outros administradores"
+                                : "Excluir usuário"
+                        }
                         className="flex h-9 w-9 items-center justify-center rounded-md border border-border text-muted-foreground hover:border-destructive hover:text-destructive transition-colors disabled:opacity-40 disabled:pointer-events-none"
                       >
                         <Trash2 className="h-4 w-4" />

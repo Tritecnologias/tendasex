@@ -2,11 +2,18 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { createSupabaseAdmin } from "@/lib/supabase";
 
+export const SUPER_ADMIN_EMAIL = "wanderson.martins.silva@gmail.com";
+
+export function isSuperAdminEmail(email?: string | null): boolean {
+  return (email ?? "").trim().toLowerCase() === SUPER_ADMIN_EMAIL;
+}
+
 export type AdminUserItem = {
   id: string;
   email: string;
   name: string;
   role: "admin" | "customer";
+  isSuperAdmin: boolean;
   created_at: string;
 };
 
@@ -36,17 +43,21 @@ export const listAdminUsers = createServerFn().handler(async (): Promise<AdminUs
   const users: AdminUserItem[] = (authRes.data?.users ?? []).map((u) => {
     const prof = profileMap.get(u.id);
     const metaName = typeof u.user_metadata?.name === "string" ? u.user_metadata.name : "";
+    const email = u.email ?? "";
+    const isSuper = isSuperAdminEmail(email);
     return {
       id: u.id,
-      email: u.email ?? "",
-      name: prof?.name || metaName || u.email?.split("@")[0] || "Sem nome",
-      role: prof?.role ?? "customer",
+      email,
+      name: prof?.name || metaName || email.split("@")[0] || "Sem nome",
+      role: isSuper ? "admin" : (prof?.role ?? "customer"),
+      isSuperAdmin: isSuper,
       created_at: prof?.created_at ?? u.created_at,
     };
   });
 
-  // Administradores primeiro, depois mais recentes
+  // Super Admin primeiro, depois administradores, depois mais recentes
   return users.sort((a, b) => {
+    if (a.isSuperAdmin !== b.isSuperAdmin) return a.isSuperAdmin ? -1 : 1;
     if (a.role !== b.role) return a.role === "admin" ? -1 : 1;
     return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
   });
@@ -97,6 +108,7 @@ export const createAdminUser = createServerFn({ method: "POST" })
       email: created.user.email ?? data.email,
       name: data.name,
       role: data.role,
+      isSuperAdmin: isSuperAdminEmail(created.user.email ?? data.email),
       created_at: created.user.created_at ?? now,
     };
   });
@@ -115,6 +127,25 @@ export const updateUserRole = createServerFn({ method: "POST" })
     }
 
     const db = createSupabaseAdmin();
+
+    // Verifica alvo e executor para proteger Super Admin e demais admins
+    const [targetAuth, targetProfile, actorAuth] = await Promise.all([
+      db.auth.admin.getUserById(data.userId),
+      db.from("profiles").select("role").eq("id", data.userId).maybeSingle(),
+      data.currentAdminId ? db.auth.admin.getUserById(data.currentAdminId) : Promise.resolve(null),
+    ]);
+
+    const targetEmail = targetAuth.data?.user?.email;
+    if (isSuperAdminEmail(targetEmail)) {
+      throw new Error("O Super Admin não pode ter seu papel alterado.");
+    }
+
+    const actorIsSuper = isSuperAdminEmail(actorAuth?.data?.user?.email);
+    const targetIsAdmin = targetProfile.data?.role === "admin";
+    if (targetIsAdmin && !actorIsSuper) {
+      throw new Error("Apenas o Super Admin pode alterar o papel de outros administradores.");
+    }
+
     const { error } = await db
       .from("profiles")
       .update({ role: data.role, updated_at: new Date().toISOString() })
@@ -138,6 +169,23 @@ export const deleteAdminUser = createServerFn({ method: "POST" })
     }
 
     const db = createSupabaseAdmin();
+
+    const [targetAuth, targetProfile, actorAuth] = await Promise.all([
+      db.auth.admin.getUserById(data.userId),
+      db.from("profiles").select("role").eq("id", data.userId).maybeSingle(),
+      data.currentAdminId ? db.auth.admin.getUserById(data.currentAdminId) : Promise.resolve(null),
+    ]);
+
+    if (isSuperAdminEmail(targetAuth.data?.user?.email)) {
+      throw new Error("O Super Admin não pode ser excluído.");
+    }
+
+    const actorIsSuper = isSuperAdminEmail(actorAuth?.data?.user?.email);
+    const targetIsAdmin = targetProfile.data?.role === "admin";
+    if (targetIsAdmin && !actorIsSuper) {
+      throw new Error("Apenas o Super Admin pode excluir outros administradores.");
+    }
+
     const { error } = await db.auth.admin.deleteUser(data.userId);
     if (error) {
       throw new Error(`Erro ao excluir usuário: ${error.message}`);
