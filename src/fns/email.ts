@@ -48,27 +48,34 @@ const APP_URL = (process.env.APP_URL || "https://tendasex.com").replace(/\/$/, "
 const ADMIN_ORDER_EMAIL = process.env.ADMIN_ORDER_EMAIL || "tendasex@gmail.com";
 const FROM =
   process.env.EMAIL_FROM ??
-  (process.env.RESEND_API_KEY ? "Tenda Sex <onboarding@resend.dev>" : "Tenda Sex <noreply@tendasex.com>");
+  (process.env.SMTP_USER
+    ? `Tenda Sex <${process.env.SMTP_USER}>`
+    : process.env.RESEND_API_KEY
+      ? "Tenda Sex <onboarding@resend.dev>"
+      : "Tenda Sex <noreply@tendasex.com>");
 
 async function sendEmail(to: string, subject: string, html: string): Promise<void> {
   try {
-    const resendKey = process.env.RESEND_API_KEY;
-    if (resendKey && !resendKey.includes("xxxx")) {
-      const res = await fetch("https://api.resend.com/emails", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${resendKey}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ from: FROM, to: [to], subject, html }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        console.error(`[mailer:resend] ❌  Erro ao enviar para ${to}:`, data);
+    // Prioriza SMTP (ex: Umbler) quando SMTP_HOST estiver configurado
+    if (!process.env.SMTP_HOST) {
+      const resendKey = process.env.RESEND_API_KEY;
+      if (resendKey && !resendKey.includes("xxxx")) {
+        const res = await fetch("https://api.resend.com/emails", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${resendKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ from: FROM, to: [to], subject, html }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          console.error(`[mailer:resend] ❌  Erro ao enviar para ${to}:`, data);
+          return;
+        }
+        console.log(`[mailer:resend] ✅  Email enviado para ${to} (${data.id})`);
         return;
       }
-      console.log(`[mailer:resend] ✅  Email enviado para ${to} (${data.id})`);
-      return;
     }
 
     const transport = await getTransporter();
@@ -139,36 +146,24 @@ function emailLayout(title: string, body: string): string {
 </html>`;
 }
 
-// ─── Tabela de itens do pedido ────────────────────────────────────────────────
+// ─── Resumo discreto de valores do pedido (sem nomes/fotos de produtos) ─────
 function itemsTable(order: Order): string {
   const items = order.order_items ?? [];
-  const rows = items.map(
-    (item) => `
-    <tr>
-      <td style="padding:10px 0;border-bottom:1px solid #262626;font-size:14px;color:#d4d4d4;">
-        ${item.product_name}
-        <span style="color:#737373;font-size:12px;"> · ${item.size} · ${item.quantity}×</span>
-      </td>
-      <td style="padding:10px 0;border-bottom:1px solid #262626;font-size:14px;text-align:right;white-space:nowrap;">
-        ${formatBRL(item.unit_price * item.quantity)}
-      </td>
-    </tr>`,
-  ).join("");
+  const totalQty = items.reduce((sum, item) => sum + item.quantity, 0);
 
   return `
   <table width="100%" cellpadding="0" cellspacing="0" style="margin-top:20px;">
     <tr>
-      <td style="font-size:11px;text-transform:uppercase;letter-spacing:1px;color:#555;padding-bottom:8px;border-bottom:1px solid #333;">Produto</td>
-      <td style="font-size:11px;text-transform:uppercase;letter-spacing:1px;color:#555;padding-bottom:8px;border-bottom:1px solid #333;text-align:right;">Subtotal</td>
-    </tr>
-    ${rows}
-    <tr>
-      <td style="padding-top:12px;font-size:12px;color:#737373;">Subtotal</td>
-      <td style="padding-top:12px;font-size:12px;color:#737373;text-align:right;">${formatBRL(order.subtotal)}</td>
+      <td style="padding:10px 0;border-bottom:1px solid #262626;font-size:14px;color:#d4d4d4;">
+        Itens do pedido (${totalQty} ${totalQty === 1 ? "unidade" : "unidades"})
+      </td>
+      <td style="padding:10px 0;border-bottom:1px solid #262626;font-size:14px;text-align:right;white-space:nowrap;">
+        ${formatBRL(order.subtotal)}
+      </td>
     </tr>
     ${order.discount > 0 ? `<tr>
-      <td style="padding-top:6px;font-size:12px;color:#737373;">Desconto</td>
-      <td style="padding-top:6px;font-size:12px;color:${BRAND_HEX};text-align:right;">−${formatBRL(order.discount)}</td>
+      <td style="padding-top:10px;font-size:12px;color:#737373;">Desconto</td>
+      <td style="padding-top:10px;font-size:12px;color:${BRAND_HEX};text-align:right;">−${formatBRL(order.discount)}</td>
     </tr>` : ""}
     <tr>
       <td style="padding-top:6px;font-size:12px;color:#737373;">Frete</td>

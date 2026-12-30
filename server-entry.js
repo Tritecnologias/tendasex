@@ -315,25 +315,41 @@ const server = createServer(async (req, res) => {
         }
         await db.from("orders").update(updateData).eq("id", order.id);
 
-        // Notifica admin via Resend quando o pagamento for confirmado
-        const resendKey = process.env.RESEND_API_KEY;
-        if (paymentStatus === "paid" && resendKey && !resendKey.includes("xxxx")) {
+        // Notifica admin (SMTP Umbler ou Resend) quando o pagamento for confirmado
+        if (paymentStatus === "paid") {
           const adminEmail = process.env.ADMIN_ORDER_EMAIL || "tendasex@gmail.com";
-          const from = process.env.EMAIL_FROM || "Tenda Sex <onboarding@resend.dev>";
+          const from =
+            process.env.EMAIL_FROM ||
+            (process.env.SMTP_USER ? `Tenda Sex <${process.env.SMTP_USER}>` : "Tenda Sex <onboarding@resend.dev>");
           const appUrl = (process.env.APP_URL || "https://tendasex.com").replace(/\/$/, "");
-          fetch("https://api.resend.com/emails", {
-            method: "POST",
-            headers: {
-              Authorization: `Bearer ${resendKey}`,
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              from,
-              to: [adminEmail],
-              subject: `✅ Pagamento confirmado — Pedido #${order.order_number || order.id}`,
-              html: `<p>O pagamento do pedido <strong>#${order.order_number || order.id}</strong> foi confirmado via Pagar.me.</p><p><a href="${appUrl}/admin/pedidos/${order.id}">Abrir pedido no painel →</a></p>`,
-            }),
-          }).catch((e) => console.error("[webhook-pagarme] Resend error:", e.message));
+          const subject = `✅ Pagamento confirmado — Pedido #${order.order_number || order.id}`;
+          const html = `<p>O pagamento do pedido <strong>#${order.order_number || order.id}</strong> foi confirmado via Pagar.me.</p><p><a href="${appUrl}/admin/pedidos/${order.id}">Abrir pedido no painel →</a></p>`;
+
+          if (process.env.SMTP_HOST) {
+            import("nodemailer")
+              .then(({ default: nodemailer }) => {
+                const transporter = nodemailer.createTransport({
+                  host: process.env.SMTP_HOST,
+                  port: Number(process.env.SMTP_PORT || 587),
+                  secure: process.env.SMTP_SECURE === "true",
+                  auth: {
+                    user: process.env.SMTP_USER,
+                    pass: process.env.SMTP_PASS,
+                  },
+                });
+                return transporter.sendMail({ from, to: adminEmail, subject, html });
+              })
+              .catch((e) => console.error("[webhook-pagarme] SMTP error:", e.message));
+          } else if (process.env.RESEND_API_KEY && !process.env.RESEND_API_KEY.includes("xxxx")) {
+            fetch("https://api.resend.com/emails", {
+              method: "POST",
+              headers: {
+                Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({ from, to: [adminEmail], subject, html }),
+            }).catch((e) => console.error("[webhook-pagarme] Resend error:", e.message));
+          }
         }
       }
 
