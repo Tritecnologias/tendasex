@@ -3,7 +3,8 @@ import { z } from "zod";
 import { createSupabaseAdmin } from "@/lib/supabase";
 import type { Order, CreateOrderInput } from "@/lib/types";
 import { STORE } from "@/lib/store";
-import { calcShippingCost, DEFAULT_FREE_FROM, SHIPPING_RATES, type ShippingConfig } from "@/lib/shipping";
+import { calcShippingCost, DEFAULT_FREE_FROM, SHIPPING_RATES, isTestShippingTarget, TEST_SHIPPING_COST, isSorocabaOrVotorantim, MOTOBOY_PRICE, type ShippingConfig } from "@/lib/shipping";
+import { getCorreiosQuotesServer } from "@/fns/correios";
 import { sendOrderConfirmation, sendAdminNewOrderEmail, sendStatusUpdate } from "@/fns/email";
 
 function generateOrderNumber() {
@@ -25,6 +26,7 @@ const OrderInputSchema = z.object({
   shipping_neighborhood: z.string().min(1),
   shipping_city: z.string().min(1),
   shipping_state: z.string().min(2),
+  shipping_service: z.string().optional(),
   payment_method: z.enum(["pix", "credit_card", "boleto"]),
   coupon_code: z.string().optional(),
   items: z.array(
@@ -61,10 +63,37 @@ export const createOrder = createServerFn()
     } catch { /* use defaults */ }
 
     const freeFrom = shippingConfig?.freeFrom ?? STORE.shipping.freeFrom;
-    const shipping_cost = calcShippingCost(data.shipping_state, subtotal, freeFrom, shippingConfig, {
-      cpf: data.customer_cpf,
-      cep: data.shipping_cep,
-    });
+    const totalQty = data.items.reduce((s, i) => s + i.quantity, 0);
+    let shipping_cost: number;
+    if (data.shipping_service === "retirada") {
+      shipping_cost = 0;
+    } else if (
+      data.shipping_service === "motoboy" &&
+      isSorocabaOrVotorantim(data.shipping_cep, data.shipping_city)
+    ) {
+      shipping_cost = MOTOBOY_PRICE;
+    } else if (isTestShippingTarget(data.customer_cpf, data.shipping_cep)) {
+      shipping_cost = TEST_SHIPPING_COST;
+    } else {
+      const correiosQuotes = await getCorreiosQuotesServer({
+        cepDestino: data.shipping_cep,
+        subtotal,
+        cpf: data.customer_cpf,
+        totalQty,
+        items: data.items.map((i) => ({ slug: i.product_slug, quantity: i.quantity })),
+      });
+      if (correiosQuotes.length > 0) {
+        const matched =
+          (data.shipping_service && correiosQuotes.find((q) => q.code === data.shipping_service)) ||
+          correiosQuotes.slice().sort((a, b) => a.price - b.price)[0];
+        shipping_cost = matched.price;
+      } else {
+        shipping_cost = calcShippingCost(data.shipping_state, subtotal, freeFrom, shippingConfig, {
+          cpf: data.customer_cpf,
+          cep: data.shipping_cep,
+        });
+      }
+    }
 
     // Resolve IDs reais pelo slug — não confia no product_id do client (pode ser mock "p1","p2"...)
     const slugs = [...new Set(data.items.map((i) => i.product_slug))];

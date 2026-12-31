@@ -67,6 +67,8 @@ create table if not exists products (
   rating           numeric(3,2) not null default 0,
   review_count     integer not null default 0,
   stock            integer not null default 0,
+  weight_grams     integer,
+  variant_stocks   jsonb,
   active           boolean not null default true,
   created_at       timestamptz not null default now(),
   updated_at       timestamptz not null default now()

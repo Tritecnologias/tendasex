@@ -12,7 +12,8 @@ import { getStoreSettings, getTestMode } from "@/fns/settings";
 import { createOrder, markOrderPaid } from "@/fns/orders";
 import { initiatePayment } from "@/fns/payment";
 import { validateCoupon } from "@/fns/coupons";
-import { getShippingRate, calcShippingCost, isTestShippingTarget, TEST_SHIPPING_COST } from "@/lib/shipping";
+import { getShippingRate, calcShippingCost, isTestShippingTarget, TEST_SHIPPING_COST, isSorocabaOrVotorantim, MOTOBOY_PRICE } from "@/lib/shipping";
+import { quoteCorreiosShipping, type ShippingQuoteOption } from "@/fns/correios";
 import { toast } from "sonner";
 import type { PaymentResult } from "@/lib/types";
 import type { CouponResult } from "@/fns/coupons";
@@ -161,9 +162,30 @@ function Checkout() {
     return () => { cancelled = true; };
   }, [cepValue]); // setValue é estável — não precisa entrar nas deps
 
-  // Frete: usa tarifa regional quando CEP foi resolvido, caso contrário tarifa padrão
+  // Frete: consulta API dos Correios (PAC 03298 e SEDEX 03220) e usa tabela regional como fallback
+  const cleanCep = (cepValue ?? "").replace(/\D/g, "");
+  const totalQty = detailed.reduce((sum, d) => sum + d.item.quantity, 0);
+  const [selectedService, setSelectedService] = useState<string>("03298");
+
+  const { data: correiosQuotes = [], isFetching: quoteLoading } = useQuery<ShippingQuoteOption[]>({
+    queryKey: ["correios-quote", cleanCep, subtotal, totalQty, (cpfValue ?? "").replace(/\D/g, "")],
+    queryFn: () =>
+      quoteCorreiosShipping({
+        data: {
+          cepDestino: cleanCep,
+          subtotal,
+          cpf: cpfValue,
+          totalQty: Math.max(1, totalQty),
+          items: detailed.map(({ item, product }) => ({ slug: product.slug, quantity: item.quantity })),
+        },
+      }),
+    enabled: cleanCep.length === 8 && subtotal > 0,
+    staleTime: 5 * 60 * 1000,
+    retry: false,
+  });
+
   const shippingRate = cepLookup ? getShippingRate(cepLookup.state) : null;
-  const shippingPrice = isTestShippingTarget(cpfValue, cepValue)
+  const fallbackPrice = isTestShippingTarget(cpfValue, cepValue)
     ? TEST_SHIPPING_COST
     : cepLookup
       ? calcShippingCost(cepLookup.state, subtotal, STORE.shipping.freeFrom, undefined, {
@@ -173,6 +195,62 @@ function Checkout() {
       : subtotal >= STORE.shipping.freeFrom || subtotal === 0
         ? 0
         : STORE.shipping.flatRate;
+
+  const canUseMotoboy = isSorocabaOrVotorantim(cepValue, cepLookup?.city);
+
+  type CheckoutShippingOption = {
+    code: string;
+    title: string;
+    subtitle: string;
+    price: number;
+  };
+
+  const shippingOptions: CheckoutShippingOption[] = [
+    ...(correiosQuotes.length > 0
+      ? correiosQuotes.map((q) => ({
+          code: q.code,
+          title: `Correios ${q.label} (${q.code})`,
+          subtitle: `Até ${q.days} ${q.days === 1 ? "dia útil" : "dias úteis"}`,
+          price: q.price,
+        }))
+      : cepLookup
+        ? [
+            {
+              code: "standard",
+              title: "Entrega via Correios",
+              subtitle: `${shippingRate?.region ?? "Brasil"} · até ${shippingRate?.days ?? 7} ${(shippingRate?.days ?? 7) === 1 ? "dia útil" : "dias úteis"}`,
+              price: fallbackPrice,
+            },
+          ]
+        : []),
+    ...(canUseMotoboy
+      ? [
+          {
+            code: "motoboy",
+            title: "Motoboy – Sorocaba e Votorantim",
+            subtitle: "Entrega em até 50 minutos",
+            price: MOTOBOY_PRICE,
+          },
+        ]
+      : []),
+    {
+      code: "retirada",
+      title: "Retirar na loja em Sorocaba",
+      subtitle: "Retirada gratuita na loja",
+      price: 0,
+    },
+  ];
+
+  useEffect(() => {
+    if (shippingOptions.length > 0 && !shippingOptions.some((o) => o.code === selectedService)) {
+      setSelectedService(shippingOptions[0].code);
+    }
+  }, [correiosQuotes, canUseMotoboy, cepLookup, selectedService]);
+
+  const selectedOption =
+    shippingOptions.find((o) => o.code === selectedService) ?? shippingOptions[0] ?? null;
+
+  const shippingPrice = selectedOption ? selectedOption.price : fallbackPrice;
 
   const discount = appliedCoupon?.discount ?? 0;
   const total = Math.max(0, subtotal + shippingPrice - discount);
@@ -268,6 +346,7 @@ function Checkout() {
         data: {
           ...values,
           user_id: user?.id,
+          shipping_service: selectedOption?.code,
           payment_method: serverPaymentMethod,
           coupon_code: appliedCoupon?.code,
           items: detailed.map(({ item, product }) => ({
@@ -411,29 +490,43 @@ function Checkout() {
             </div>
 
             {/* Cotação de frete */}
-            {cepLoading && (
+            {(cepLoading || quoteLoading) && (
               <div className="mt-4 flex items-center gap-2 text-sm text-muted-foreground">
                 <Loader2 className="h-4 w-4 animate-spin" />
-                Calculando frete para seu CEP…
+                Calculando frete nos Correios…
               </div>
             )}
-            {cepLookup && !cepLoading && shippingRate && (
-              <div className="mt-4 flex items-center justify-between rounded-md border border-border bg-secondary/40 px-4 py-3">
-                <div className="flex items-center gap-2.5">
-                  <Truck className="h-4 w-4 flex-none text-neon" />
-                  <div>
-                    <p className="text-sm font-medium">Entrega via Correios</p>
-                    <p className="text-xs text-muted-foreground">
-                      {shippingRate.region} · até {shippingRate.days} {shippingRate.days === 1 ? "dia útil" : "dias úteis"}
-                    </p>
-                  </div>
-                </div>
-                <span className={`text-sm font-bold ${shippingPrice === 0 ? "text-neon" : "text-foreground"}`}>
-                  {shippingPrice === 0 ? "Grátis" : formatBRL(shippingPrice)}
-                </span>
+            {!cepLoading && !quoteLoading && shippingOptions.length > 0 && (
+              <div className="mt-4 space-y-2">
+                {shippingOptions.map((opt) => {
+                  const active = selectedOption?.code === opt.code;
+                  return (
+                    <button
+                      type="button"
+                      key={opt.code}
+                      onClick={() => setSelectedService(opt.code)}
+                      className={`flex w-full items-center justify-between rounded-md border px-4 py-3 text-left transition ${
+                        active
+                          ? "border-neon bg-neon/10"
+                          : "border-border bg-secondary/40 hover:border-foreground/40"
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <Truck className={`h-4 w-4 flex-none ${active ? "text-neon" : "text-muted-foreground"}`} />
+                        <div>
+                          <p className="text-sm font-medium">{opt.title}</p>
+                          <p className="text-xs text-muted-foreground">{opt.subtitle}</p>
+                        </div>
+                      </div>
+                      <span className={`text-sm font-bold ${opt.price === 0 ? "text-neon" : "text-foreground"}`}>
+                        {opt.price === 0 ? "Grátis" : formatBRL(opt.price)}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             )}
-            {shippingPrice === 0 && subtotal > 0 && !cepLoading && (
+            {shippingPrice === 0 && selectedOption?.code !== "retirada" && subtotal > 0 && !cepLoading && !quoteLoading && (
               <p className="mt-2 text-xs text-neon">
                 Frete grátis para pedidos acima de {formatBRL(STORE.shipping.freeFrom)} ✓
               </p>

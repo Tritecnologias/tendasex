@@ -430,6 +430,8 @@ const ImportProductRow = z.object({
   rating: z.number().min(0).max(5).default(0),
   review_count: z.number().int().min(0).default(0),
   stock: z.number().int().min(0).default(0),
+  weight_grams: z.number().int().positive().nullable().optional(),
+  variant_stocks: z.record(z.string(), z.number().int().min(0)).nullable().optional(),
   active: z.boolean().default(true),
   meta_title: z.string().nullable().optional(),
   meta_description: z.string().nullable().optional(),

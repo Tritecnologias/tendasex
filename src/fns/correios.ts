@@ -12,6 +12,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { createSupabaseAdmin } from "@/lib/supabase";
+import { DEFAULT_FREE_FROM, isTestShippingTarget, TEST_SHIPPING_COST } from "@/lib/shipping";
 import type { Order } from "@/lib/types";
 
 // ─── Tipos ────────────────────────────────────────────────────────────────────
@@ -67,8 +68,8 @@ const DEFAULT_CORREIOS: CorreiosSettings = {
   codigoServico: "03298",
   pesoGramas: 300,
   comprimentoCm: 20,
-  alturaCm: 5,
-  larguraCm: 15,
+  alturaCm: 20,
+  larguraCm: 20,
   ambiente: "homologacao",
 };
 
@@ -334,4 +335,154 @@ export const generateCorreiosLabel = createServerFn()
       .eq("id", orderId);
 
     return { trackingCode: etiqueta, labelPdfBase64 };
+  });
+
+// ─── Cálculo de frete em tempo real (Preço + Prazo: PAC 03298 e SEDEX 03220) ──
+
+export type ShippingQuoteOption = {
+  code: string;
+  label: string;
+  price: number;
+  days: number;
+};
+
+const QUOTE_SERVICES = [
+  { code: "03298", label: "PAC" },
+  { code: "03220", label: "SEDEX" },
+] as const;
+
+async function fetchSingleServiceQuote(
+  token: string,
+  settings: CorreiosSettings,
+  code: string,
+  label: string,
+  cepDestino: string,
+  pesoGramas: number,
+): Promise<ShippingQuoteOption | null> {
+  const baseUrl = getBaseUrl(settings.ambiente);
+  const cepOrigem = settings.remetenteCep.replace(/\D/g, "");
+  const cleanDestino = cepDestino.replace(/\D/g, "");
+  if (cepOrigem.length !== 8 || cleanDestino.length !== 8) return null;
+
+  const peso = Math.max(50, Math.min(30000, Math.round(pesoGramas)));
+  const comp = Math.max(16, Math.round(settings.comprimentoCm || 20));
+  const larg = Math.max(11, Math.round(settings.larguraCm || 20));
+  const alt = Math.max(2, Math.round(settings.alturaCm || 20));
+
+  const precoUrl = `${baseUrl}/preco/v1/nacional/${code}?cepOrigem=${cepOrigem}&cepDestino=${cleanDestino}&psObjeto=${peso}&tpObjeto=2&comprimento=${comp}&largura=${larg}&altura=${alt}`;
+  const prazoUrl = `${baseUrl}/prazo/v1/nacional/${code}?cepOrigem=${cepOrigem}&cepDestino=${cleanDestino}`;
+
+  const headers = {
+    Authorization: `Bearer ${token}`,
+    Accept: "application/json",
+  };
+
+  const [precoRes, prazoRes] = await Promise.all([
+    fetch(precoUrl, { headers }),
+    fetch(prazoUrl, { headers }),
+  ]);
+
+  if (!precoRes.ok) return null;
+  const precoJson = (await precoRes.json()) as { pcFinal?: string | number; txErro?: string };
+  if (precoJson.txErro || precoJson.pcFinal === undefined) return null;
+
+  const rawPrice = Number(String(precoJson.pcFinal).replace(",", "."));
+  if (!Number.isFinite(rawPrice) || rawPrice <= 0) return null;
+
+  let days = code === "03220" ? 3 : 7;
+  if (prazoRes.ok) {
+    const prazoJson = (await prazoRes.json()) as { prazoEntrega?: number; txErro?: string };
+    if (!prazoJson.txErro && typeof prazoJson.prazoEntrega === "number" && prazoJson.prazoEntrega > 0) {
+      days = prazoJson.prazoEntrega;
+    }
+  }
+
+  return { code, label, price: Math.round(rawPrice * 100) / 100, days };
+}
+
+export async function getCorreiosQuotesServer(opts: {
+  cepDestino: string;
+  subtotal: number;
+  cpf?: string | null;
+  totalQty?: number;
+  items?: { slug: string; quantity: number }[];
+}): Promise<ShippingQuoteOption[]> {
+  if (isTestShippingTarget(opts.cpf, opts.cepDestino)) {
+    return [{ code: "03298", label: "PAC (Teste)", price: TEST_SHIPPING_COST, days: 3 }];
+  }
+
+  const db = createSupabaseAdmin();
+  const [{ data: cfgRow }, { data: shipRow }] = await Promise.all([
+    db.from("store_settings").select("value").eq("key", "correios_settings").single(),
+    db.from("store_settings").select("value").eq("key", "shipping").single(),
+  ]);
+
+  if (!cfgRow?.value) return [];
+  const settings = { ...DEFAULT_CORREIOS, ...(cfgRow.value as Partial<CorreiosSettings>) };
+  if (!settings.usuario || !settings.senha || !settings.cartaoPostagem || !settings.remetenteCep) {
+    return [];
+  }
+
+  const freeFrom = Number((shipRow?.value as { freeFrom?: number } | undefined)?.freeFrom ?? DEFAULT_FREE_FROM);
+  const fallbackUnitWeight = settings.pesoGramas || 300;
+  let pesoTotal = fallbackUnitWeight * Math.max(1, opts.totalQty ?? 1);
+
+  if (opts.items && opts.items.length > 0) {
+    try {
+      const slugs = [...new Set(opts.items.map((i) => i.slug))];
+      const { data: prodWeights, error: weightErr } = await db
+        .from("products")
+        .select("slug, weight_grams")
+        .in("slug", slugs);
+      if (!weightErr && prodWeights) {
+        const weightMap = new Map<string, number>();
+        for (const p of prodWeights as { slug: string; weight_grams: number | null }[]) {
+          if (typeof p.weight_grams === "number" && p.weight_grams > 0) {
+            weightMap.set(p.slug, p.weight_grams);
+          }
+        }
+        pesoTotal = opts.items.reduce(
+          (sum, item) => sum + (weightMap.get(item.slug) ?? fallbackUnitWeight) * item.quantity,
+          0,
+        );
+      }
+    } catch {
+      /* fallback para peso padrão */
+    }
+  }
+
+  try {
+    const token = await authenticateCorreios(settings);
+    const results = await Promise.all(
+      QUOTE_SERVICES.map((svc) =>
+        fetchSingleServiceQuote(token, settings, svc.code, svc.label, opts.cepDestino, pesoTotal),
+      ),
+    );
+    const options = results.filter((r): r is ShippingQuoteOption => r !== null);
+    if (options.length === 0) return [];
+
+    // Se atingiu o frete grátis, a opção mais econômica (PAC) fica grátis
+    if (opts.subtotal >= freeFrom && options.length > 0) {
+      options.sort((a, b) => a.price - b.price);
+      options[0] = { ...options[0], price: 0 };
+    }
+    return options;
+  } catch (err) {
+    console.warn("[correios] Fallback para tabela padrão:", err instanceof Error ? err.message : err);
+    return [];
+  }
+}
+
+export const quoteCorreiosShipping = createServerFn()
+  .inputValidator((input: unknown) =>
+    z.object({
+      cepDestino: z.string().min(8),
+      subtotal: z.number().nonnegative(),
+      cpf: z.string().optional(),
+      totalQty: z.number().int().positive().optional(),
+      items: z.array(z.object({ slug: z.string(), quantity: z.number().int().positive() })).optional(),
+    }).parse(input),
+  )
+  .handler(async ({ data }): Promise<ShippingQuoteOption[]> => {
+    return getCorreiosQuotesServer(data);
   });

@@ -44,6 +44,8 @@ export type DbProduct = {
   rating: number;
   review_count: number;
   stock: number;
+  weight_grams?: number | null;
+  variant_stocks?: Record<string, number> | null;
   active: boolean;
   meta_title: string | null;
   meta_description: string | null;
@@ -150,6 +152,7 @@ export type CreateOrderInput = {
   shipping_neighborhood: string;
   shipping_city: string;
   shipping_state: string;
+  shipping_service?: string;
   payment_method: PaymentMethod;
   coupon_code?: string;
   items: {

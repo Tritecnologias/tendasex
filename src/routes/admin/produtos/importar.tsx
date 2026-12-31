@@ -29,6 +29,8 @@ type ProductRow = {
   rating: number;
   review_count: number;
   stock: number;
+  weight_grams: number | null;
+  variant_stocks: Record<string, number> | null;
   active: boolean;
   meta_title: string | null;
   meta_description: string | null;
@@ -76,16 +78,48 @@ function toSlug(urlKey: string, name: string, sku: string): string {
     .replace(/^-|-$/g, "");
 }
 
+function extractVariantLabel(
+  child: Record<string, string>,
+  parentName: string,
+  childSku: string,
+): string {
+  const attrCols = ["color", "cor", "tamanho", "size", "modelo", "aroma", "sabor", "_super_attribute_option"];
+  const parts: string[] = [];
+  for (const col of attrCols) {
+    const val = child[col]?.trim();
+    if (val && !parts.includes(val)) parts.push(val);
+  }
+  if (parts.length > 0) return parts.join(" - ");
+
+  const cName = child.name?.trim() ?? "";
+  const pName = parentName.trim();
+  if (cName && pName && cName.toLowerCase().startsWith(pName.toLowerCase())) {
+    const suffix = cName.slice(pName.length).replace(/^[\s\-–—:]+/, "").trim();
+    if (suffix) return suffix;
+  }
+  return cName || childSku;
+}
+
 function parseMagentoRows(
   rows: Record<string, string>[],
   imageBase: string,
 ): { products: ProductRow[]; skipped: number } {
-  // Agrupa linhas por SKU (linhas sem SKU são continuações com categoria/imagem extras)
-  const productMap = new Map<
-    string,
-    Record<string, string> & { _categories: string[]; _images: string[] }
-  >();
+  // Agrupa linhas por SKU (linhas sem SKU são continuações com categoria/imagem/variações extras)
+  type GroupedRow = Record<string, string> & {
+    _categories: string[];
+    _images: string[];
+    _superSkus: string[];
+  };
+  const productMap = new Map<string, GroupedRow>();
   let currentSku: string | null = null;
+
+  const pushSuperSkus = (target: string[], raw?: string) => {
+    if (!raw?.trim()) return;
+    for (const part of raw.split(/[,;]+/)) {
+      const s = part.trim();
+      if (s && !target.includes(s)) target.push(s);
+    }
+  };
 
   for (const row of rows) {
     const sku = row.sku?.trim();
@@ -93,13 +127,26 @@ function parseMagentoRows(
       currentSku = sku;
       const categories = row._category?.trim() ? [row._category.trim()] : [];
       const images = row._media_image?.trim() ? [row._media_image.trim()] : [];
-      productMap.set(sku, { ...row, _categories: categories, _images: images });
+      const superSkus: string[] = [];
+      pushSuperSkus(superSkus, row._super_products_sku);
+      productMap.set(sku, { ...row, _categories: categories, _images: images, _superSkus: superSkus });
     } else if (currentSku && productMap.has(currentSku)) {
       const p = productMap.get(currentSku)!;
       if (row._category?.trim()) p._categories.push(row._category.trim());
       if (row._media_image?.trim()) {
         const img = row._media_image.trim();
         if (!p._images.includes(img)) p._images.push(img);
+      }
+      pushSuperSkus(p._superSkus, row._super_products_sku);
+    }
+  }
+
+  // Coleta todos os SKUs filhos vinculados a produtos configuráveis (para não importar soltos)
+  const childSkuSet = new Set<string>();
+  for (const [, row] of productMap) {
+    if (row._type?.toLowerCase().trim() === "configurable") {
+      for (const childSku of row._superSkus) {
+        childSkuSet.add(childSku);
       }
     }
   }
@@ -109,7 +156,93 @@ function parseMagentoRows(
 
   for (const [sku, row] of productMap) {
     const type = row._type?.toLowerCase().trim();
+
+    if (type === "configurable") {
+      const slug = toSlug(row.url_key, row.name, sku);
+      if (!slug || !row.name?.trim()) { skipped++; continue; }
+
+      const sizes: string[] = [];
+      const variant_stocks: Record<string, number> = {};
+      let totalStock = 0;
+      let minChildPrice = 0;
+      let childWeight: number | null = null;
+      const childImages: string[] = [];
+
+      for (const childSku of row._superSkus) {
+        const child = productMap.get(childSku);
+        if (!child) continue;
+
+        let label = extractVariantLabel(child, row.name, childSku);
+        if (label in variant_stocks) label = `${label} (${childSku})`;
+
+        const childQty = Math.max(0, Math.round(parseFloat(child.qty) || 0));
+        const childActive = child.status === undefined || child.status === "" || child.status === "1";
+        const effectiveQty = childActive ? childQty : 0;
+
+        sizes.push(label);
+        variant_stocks[label] = effectiveQty;
+        totalStock += effectiveQty;
+
+        const cSpecial = parseFloat(child.special_price) || 0;
+        const cPrice = cSpecial > 0 ? cSpecial : (parseFloat(child.price) || 0);
+        if (cPrice > 0 && (minChildPrice === 0 || cPrice < minChildPrice)) {
+          minChildPrice = cPrice;
+        }
+
+        if (childWeight === null) {
+          const cw = parseFloat(String(child.weight ?? "").replace(",", ".")) || 0;
+          if (cw > 0) childWeight = Math.round(cw <= 20 ? cw * 1000 : cw);
+        }
+
+        for (const img of child._images) {
+          if (!childImages.includes(img)) childImages.push(img);
+        }
+      }
+
+      const price = parseFloat(row.price) || 0;
+      const specialPrice = parseFloat(row.special_price) || 0;
+      const finalPrice = specialPrice > 0 ? specialPrice : price > 0 ? price : minChildPrice;
+      if (finalPrice <= 0) { skipped++; continue; }
+      const oldPrice = specialPrice > 0 && price > specialPrice ? price : null;
+
+      const rawWeight = parseFloat(String(row.weight ?? "").replace(",", ".")) || 0;
+      const weight_grams =
+        rawWeight > 0 ? Math.round(rawWeight <= 20 ? rawWeight * 1000 : rawWeight) : childWeight;
+      const active = row.status === "1";
+
+      const rawImages = row._images.length > 0 ? row._images : childImages;
+      const images = rawImages
+        .map((img) => (imageBase.trim() ? `${imageBase.trim()}${img}` : img))
+        .filter(Boolean);
+
+      products.push({
+        slug,
+        name: row.name.trim(),
+        short_description: stripHtml(row.short_description),
+        description: row.description?.trim() || null,
+        price: finalPrice,
+        old_price: oldPrice,
+        category: extractCategory(row._categories),
+        tag: null,
+        notes: [],
+        sizes,
+        images,
+        rating: 0,
+        review_count: 0,
+        stock: totalStock,
+        weight_grams,
+        variant_stocks: Object.keys(variant_stocks).length > 0 ? variant_stocks : null,
+        active,
+        meta_title: row.meta_title?.trim() || null,
+        meta_description: row.meta_description?.trim() || null,
+        og_image: images[0] || null,
+      });
+      continue;
+    }
+
     if (type && type !== "simple") { skipped++; continue; }
+    // Ignora variações simples já agrupadas dentro de um produto configurável
+    if (childSkuSet.has(sku)) { skipped++; continue; }
 
     const price = parseFloat(row.price) || 0;
     if (price <= 0) { skipped++; continue; }
@@ -119,6 +252,8 @@ function parseMagentoRows(
     const oldPrice = specialPrice > 0 ? price : null;
 
     const stock = Math.max(0, Math.round(parseFloat(row.qty) || 0));
+    const rawWeight = parseFloat(String(row.weight ?? "").replace(",", ".")) || 0;
+    const weight_grams = rawWeight > 0 ? Math.round(rawWeight <= 20 ? rawWeight * 1000 : rawWeight) : null;
     const active = row.status === "1";
 
     const slug = toSlug(row.url_key, row.name, sku);
@@ -143,6 +278,8 @@ function parseMagentoRows(
       rating: 0,
       review_count: 0,
       stock,
+      weight_grams,
+      variant_stocks: null,
       active,
       meta_title: row.meta_title?.trim() || null,
       meta_description: row.meta_description?.trim() || null,

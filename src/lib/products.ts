@@ -17,6 +17,7 @@ export type Product = {
   rating: number;
   reviewCount: number;
   stock: number;
+  variantStocks?: Record<string, number> | null;
   // Filtros sex shop
   forWhom?: "ela" | "ele" | "casal" | "todos" | null;
   experienceLevel?: "iniciante" | "intermediario" | "avancado" | null;
@@ -46,6 +47,7 @@ export function dbProductToProduct(p: DbProduct): Product {
     rating: p.rating,
     reviewCount: p.review_count,
     stock: p.stock,
+    variantStocks: p.variant_stocks ?? null,
     forWhom: p.for_whom ?? null,
     experienceLevel: p.experience_level ?? null,
     metaTitle: p.meta_title ?? null,

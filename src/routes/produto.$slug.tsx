@@ -719,24 +719,34 @@ function ProductPage() {
             </div>
           </div>
 
-          <div className="mt-6">
-            <p className="text-xs uppercase tracking-wider text-muted-foreground">Variação</p>
-            <div className="mt-2 flex gap-2">
-              {product.sizes.map((s) => (
-                <button
-                  key={s}
-                  onClick={() => setSize(s)}
-                  className={`min-w-16 rounded-md border px-4 py-2 text-sm font-semibold transition ${
-                    size === s ? "border-neon bg-neon/10 text-neon" : "border-border hover:border-foreground"
-                  }`}
-                >
-                  {s}
-                </button>
-              ))}
+          {product.sizes.length > 0 && (
+            <div className="mt-6">
+              <p className="text-xs uppercase tracking-wider text-muted-foreground">Variação</p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {product.sizes.map((s) => {
+                  const varStock = product.variantStocks?.[s];
+                  const isOut = typeof varStock === "number" && varStock <= 0;
+                  return (
+                    <button
+                      key={s}
+                      onClick={() => setSize(s)}
+                      className={`min-w-16 rounded-md border px-4 py-2 text-sm font-semibold transition ${
+                        size === s
+                          ? "border-neon bg-neon/10 text-neon"
+                          : isOut
+                            ? "border-border/50 text-muted-foreground/50 line-through"
+                            : "border-border hover:border-foreground"
+                      }`}
+                    >
+                      {s}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-          </div>
+          )}
 
-          {product.stock === 0 ? (
+          {(product.variantStocks && size in product.variantStocks ? product.variantStocks[size] : product.stock) <= 0 ? (
             /* ── Esgotado ───────────────────────────────────────────────── */
             <div className="mt-6 space-y-4">
               <div className="flex items-center gap-2">

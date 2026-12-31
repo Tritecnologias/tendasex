@@ -51,6 +51,22 @@ export const DEFAULT_FREE_FROM = 149;
 export const TEST_SHIPPING_CPF = "96798858600";
 export const TEST_SHIPPING_CEP = "32110190";
 export const TEST_SHIPPING_COST = 0.1;
+export const MOTOBOY_PRICE = 20;
+
+export function isSorocabaOrVotorantim(cep?: string | null, city?: string | null): boolean {
+  const cleanCep = (cep ?? "").replace(/\D/g, "");
+  if (cleanCep.length === 8) {
+    const n = Number(cleanCep);
+    // Sorocaba: 18000-000..18109-999 | Votorantim: 18110-000..18119-999
+    if (n >= 18000000 && n <= 18119999) return true;
+  }
+  const normalizedCity = (city ?? "")
+    .trim()
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+  return normalizedCity === "sorocaba" || normalizedCity === "votorantim";
+}
 
 export function isTestShippingTarget(cpf?: string | null, cep?: string | null): boolean {
   const cleanCpf = (cpf ?? "").replace(/\D/g, "");
