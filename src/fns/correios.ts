@@ -182,12 +182,39 @@ async function authenticateCorreios(settings: CorreiosSettings): Promise<string>
   return data.token;
 }
 
+export type PrePostagemOverrides = {
+  codigoServico?: string;
+  pesoGramas?: number;
+  comprimentoCm?: number;
+  alturaCm?: number;
+  larguraCm?: number;
+  valorDeclarado?: boolean;
+  notaFiscal?: string;
+};
+
 async function createPrePostagem(
   token: string,
   settings: CorreiosSettings,
   order: Order,
+  overrides?: PrePostagemOverrides,
 ): Promise<string> {
   const only = (s: string) => s.replace(/\D/g, "");
+  const codigoServico = overrides?.codigoServico || settings.codigoServico;
+  const peso = overrides?.pesoGramas || settings.pesoGramas || 300;
+  const comprimento = overrides?.comprimentoCm || settings.comprimentoCm || 20;
+  const altura = overrides?.alturaCm || settings.alturaCm || 20;
+  const largura = overrides?.larguraCm || settings.larguraCm || 20;
+  const nf = overrides?.notaFiscal?.trim() ?? "";
+
+  const servicosAdicionais: { codigoServicoAdicional: string; valorDeclarado?: string }[] = [];
+  if (overrides?.valorDeclarado) {
+    // 064 = Valor Declarado SEDEX | 019 = Valor Declarado PAC / Encomenda
+    const codVd = codigoServico === "03220" ? "064" : "019";
+    servicosAdicionais.push({
+      codigoServicoAdicional: codVd,
+      valorDeclarado: Number(order.total).toFixed(2),
+    });
+  }
 
   const body = {
     idLote: `BS-${Date.now()}`,
@@ -204,7 +231,7 @@ async function createPrePostagem(
     },
     itens: [
       {
-        codigoServico: settings.codigoServico,
+        codigoServico,
         destinatario: {
           nome: order.customer_name,
           cpfCnpj: only(order.customer_cpf ?? ""),
@@ -219,15 +246,15 @@ async function createPrePostagem(
         },
         objeto: {
           tipo: "2", // caixa / embrulho
-          peso: String(settings.pesoGramas),
-          comprimento: String(settings.comprimentoCm),
-          altura: String(settings.alturaCm),
-          largura: String(settings.larguraCm),
+          peso: String(Math.round(peso)),
+          comprimento: String(Math.round(comprimento)),
+          altura: String(Math.round(altura)),
+          largura: String(Math.round(largura)),
           diametro: "0",
         },
-        notaFiscal: "",
+        notaFiscal: nf,
         observacao: `Pedido ${order.order_number}`,
-        servicosAdicionais: [],
+        servicosAdicionais,
       },
     ],
   };
@@ -278,9 +305,24 @@ export type CorreiosLabelResult = {
   labelPdfBase64: string;
 };
 
-export const generateCorreiosLabel = createServerFn()
-  .inputValidator((input: unknown) => z.string().parse(input)) // orderId
-  .handler(async ({ data: orderId }): Promise<CorreiosLabelResult> => {
+const GenerateLabelInput = z.union([
+  z.string().transform((orderId) => ({ orderId })),
+  z.object({
+    orderId: z.string(),
+    codigoServico: z.string().optional(),
+    pesoGramas: z.number().int().positive().optional(),
+    comprimentoCm: z.number().positive().optional(),
+    alturaCm: z.number().positive().optional(),
+    larguraCm: z.number().positive().optional(),
+    valorDeclarado: z.boolean().optional(),
+    notaFiscal: z.string().optional(),
+  }),
+]);
+
+export const generateCorreiosLabel = createServerFn({ method: "POST" })
+  .inputValidator((input: unknown) => GenerateLabelInput.parse(input))
+  .handler(async ({ data }): Promise<CorreiosLabelResult> => {
+    const { orderId, ...overrides } = data;
     const db = createSupabaseAdmin();
 
     // 1. Carregar pedido
@@ -319,7 +361,7 @@ export const generateCorreiosLabel = createServerFn()
     const token = await authenticateCorreios(settings);
 
     // 4. Criar pré-postagem → código de rastreio
-    const etiqueta = await createPrePostagem(token, settings, order);
+    const etiqueta = await createPrePostagem(token, settings, order, overrides);
 
     // 5. Baixar PDF (best-effort)
     const labelPdfBase64 = await fetchLabelPdf(token, settings, etiqueta);
@@ -335,6 +377,50 @@ export const generateCorreiosLabel = createServerFn()
       .eq("id", orderId);
 
     return { trackingCode: etiqueta, labelPdfBase64 };
+  });
+
+export const cancelCorreiosLabel = createServerFn({ method: "POST" })
+  .inputValidator((input: unknown) => z.object({ orderId: z.string(), trackingCode: z.string().min(1) }).parse(input))
+  .handler(async ({ data }): Promise<void> => {
+    const db = createSupabaseAdmin();
+    const { data: cfgRow } = await db
+      .from("store_settings")
+      .select("value")
+      .eq("key", "correios_settings")
+      .single();
+
+    if (!cfgRow?.value) {
+      throw new Error("Correios não configurado.");
+    }
+    const settings = { ...DEFAULT_CORREIOS, ...(cfgRow.value as Partial<CorreiosSettings>) };
+    const token = await authenticateCorreios(settings);
+    const baseUrl = getBaseUrl(settings.ambiente);
+
+    const headers = { Authorization: `Bearer ${token}` };
+    let res = await fetch(`${baseUrl}/preatendimento/v1/pre-postagens/${encodeURIComponent(data.trackingCode)}`, {
+      method: "DELETE",
+      headers,
+    });
+    if (res.status === 404 || res.status === 405) {
+      res = await fetch(
+        `${baseUrl}/preatendimento/v1/pre-postagens/etiquetas/${encodeURIComponent(data.trackingCode)}`,
+        { method: "DELETE", headers },
+      );
+    }
+
+    if (!res.ok && res.status !== 404) {
+      const text = await res.text().catch(() => "");
+      throw new Error(`Falha ao cancelar etiqueta nos Correios (${res.status}): ${text}`);
+    }
+
+    await db
+      .from("orders")
+      .update({
+        tracking_code: null,
+        status: "confirmed",
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", data.orderId);
   });
 
 // ─── Cálculo de frete em tempo real (Preço + Prazo: PAC 03298 e SEDEX 03220) ──

@@ -1,10 +1,10 @@
 import { createFileRoute, useNavigate, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Loader2, ArrowLeft, Package, User, MapPin, CreditCard, Truck, Package2, FileDown, CheckCircle2, AlertCircle } from "lucide-react";
+import { Loader2, ArrowLeft, Package, User, MapPin, CreditCard, Truck, Package2, FileDown, CheckCircle2, AlertCircle, Printer, XCircle } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { getOrderById, updateOrderStatus } from "@/fns/orders";
-import { generateCorreiosLabel } from "@/fns/correios";
+import { generateCorreiosLabel, cancelCorreiosLabel, getCorreiosSettings, CORREIOS_SERVICES } from "@/fns/correios";
 import { triggerShippingNotification } from "@/fns/whatsapp";
 import { formatBRL } from "@/lib/cart";
 import { AdminLayout } from "@/routes/admin/index";
@@ -34,6 +34,31 @@ function AdminOrderDetail() {
   const [trackingCode, setTrackingCode] = useState("");
   const [notes, setNotes] = useState("");
   const [labelPdf, setLabelPdf] = useState("");
+
+  // Conferência antes de gerar etiqueta Correios
+  const [lblService, setLblService] = useState("03298");
+  const [lblWeight, setLblWeight] = useState(300);
+  const [lblLength, setLblLength] = useState(20);
+  const [lblHeight, setLblHeight] = useState(20);
+  const [lblWidth, setLblWidth] = useState(20);
+  const [lblDeclaredValue, setLblDeclaredValue] = useState(false);
+  const [lblNf, setLblNf] = useState("");
+
+  const { data: correiosCfg } = useQuery({
+    queryKey: ["correios-settings"],
+    queryFn: () => getCorreiosSettings(),
+    enabled: !!user && profile?.role === "admin",
+  });
+
+  useEffect(() => {
+    if (correiosCfg) {
+      setLblService(correiosCfg.codigoServico || "03298");
+      setLblWeight(correiosCfg.pesoGramas || 300);
+      setLblLength(correiosCfg.comprimentoCm || 20);
+      setLblHeight(correiosCfg.alturaCm || 20);
+      setLblWidth(correiosCfg.larguraCm || 20);
+    }
+  }, [correiosCfg]);
 
   useEffect(() => {
     if (!loading) {
@@ -79,7 +104,19 @@ function AdminOrderDetail() {
   });
 
   const labelMut = useMutation({
-    mutationFn: () => generateCorreiosLabel({ data: id }),
+    mutationFn: () =>
+      generateCorreiosLabel({
+        data: {
+          orderId: id,
+          codigoServico: lblService,
+          pesoGramas: lblWeight,
+          comprimentoCm: lblLength,
+          alturaCm: lblHeight,
+          larguraCm: lblWidth,
+          valorDeclarado: lblDeclaredValue,
+          notaFiscal: lblNf || undefined,
+        },
+      }),
     onSuccess: ({ trackingCode: code, labelPdfBase64 }) => {
       setTrackingCode(code);
       setNewStatus("shipped");
@@ -198,18 +235,19 @@ function AdminOrderDetail() {
             <div className="space-y-3">
 
               {/* ── Etiqueta Correios ──────────────────────────────────── */}
-              <div className="rounded-md border border-dashed border-border bg-secondary/10 p-3">
+              <div className="rounded-md border border-dashed border-border bg-secondary/10 p-3 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <Package2 className="h-4 w-4 text-muted-foreground" />
                     <div>
                       <p className="text-xs font-semibold leading-tight">Etiqueta Correios</p>
                       <p className="text-[10px] text-muted-foreground leading-tight mt-0.5">
-                        Gera automaticamente o código de rastreio
+                        Confira os dados antes de gerar a pré-postagem
                       </p>
                     </div>
                   </div>
                   <button
+                    type="button"
                     onClick={() => labelMut.mutate()}
                     disabled={labelMut.isPending}
                     className="inline-flex flex-none items-center gap-1.5 rounded-md border border-border bg-secondary px-3 py-1.5 text-xs font-semibold transition-colors hover:border-neon hover:text-neon disabled:opacity-50"
@@ -222,22 +260,140 @@ function AdminOrderDetail() {
                   </button>
                 </div>
 
-                {/* Estado após geração */}
-                {labelMut.isSuccess && (
-                  <div className="mt-2.5 space-y-1.5 border-t border-border pt-2.5">
-                    <p className="flex items-center gap-1.5 text-xs text-green-400">
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      Etiqueta gerada · pedido marcado como <strong>Enviado</strong>
-                    </p>
-                    {labelPdf && (
-                      <a
-                        href={labelPdf}
-                        download={`etiqueta-${order.order_number}.pdf`}
-                        className="flex items-center gap-1.5 text-xs text-neon hover:underline"
-                      >
-                        <FileDown className="h-3.5 w-3.5" /> Baixar etiqueta PDF
-                      </a>
+                {/* Conferência de serviço, peso, medidas, NF e Valor Declarado */}
+                <div className="grid grid-cols-2 gap-2 border-t border-border/60 pt-2.5">
+                  <div className="col-span-2">
+                    <label className="mb-1 block text-[10px] text-muted-foreground">Serviço</label>
+                    <select
+                      value={lblService}
+                      onChange={(e) => setLblService(e.target.value)}
+                      className="h-8 w-full rounded border border-border bg-secondary/50 px-2 text-xs focus:border-neon focus:outline-none"
+                    >
+                      {CORREIOS_SERVICES.map((s) => (
+                        <option key={s.code} value={s.code}>{s.label} ({s.code})</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[10px] text-muted-foreground">Peso (g)</label>
+                    <input
+                      type="number"
+                      min={50}
+                      value={lblWeight}
+                      onChange={(e) => setLblWeight(Number(e.target.value))}
+                      className="h-8 w-full rounded border border-border bg-secondary/50 px-2 text-xs focus:border-neon focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[10px] text-muted-foreground">NF (opcional)</label>
+                    <input
+                      type="text"
+                      placeholder="Nº ou chave NF"
+                      value={lblNf}
+                      onChange={(e) => setLblNf(e.target.value)}
+                      className="h-8 w-full rounded border border-border bg-secondary/50 px-2 text-xs focus:border-neon focus:outline-none"
+                    />
+                  </div>
+                  <div className="col-span-2 grid grid-cols-3 gap-1.5">
+                    <div>
+                      <label className="mb-1 block text-[10px] text-muted-foreground">Comp. (cm)</label>
+                      <input
+                        type="number"
+                        min={16}
+                        value={lblLength}
+                        onChange={(e) => setLblLength(Number(e.target.value))}
+                        className="h-8 w-full rounded border border-border bg-secondary/50 px-2 text-xs focus:border-neon focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[10px] text-muted-foreground">Alt. (cm)</label>
+                      <input
+                        type="number"
+                        min={2}
+                        value={lblHeight}
+                        onChange={(e) => setLblHeight(Number(e.target.value))}
+                        className="h-8 w-full rounded border border-border bg-secondary/50 px-2 text-xs focus:border-neon focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[10px] text-muted-foreground">Larg. (cm)</label>
+                      <input
+                        type="number"
+                        min={11}
+                        value={lblWidth}
+                        onChange={(e) => setLblWidth(Number(e.target.value))}
+                        className="h-8 w-full rounded border border-border bg-secondary/50 px-2 text-xs focus:border-neon focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                  <label className="col-span-2 flex items-center gap-2 pt-1 text-xs cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={lblDeclaredValue}
+                      onChange={(e) => setLblDeclaredValue(e.target.checked)}
+                      className="h-3.5 w-3.5 accent-neon"
+                    />
+                    <span>
+                      Incluir Valor Declarado ({formatBRL(order.total)})
+                    </span>
+                  </label>
+                </div>
+
+                {/* Ações após geração ou se já existir rastreio */}
+                {(labelMut.isSuccess || order.tracking_code) && (
+                  <div className="space-y-2 border-t border-border pt-2.5">
+                    {labelMut.isSuccess && (
+                      <p className="flex items-center gap-1.5 text-xs text-green-400">
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        Etiqueta gerada · pedido marcado como <strong>Enviado</strong>
+                      </p>
                     )}
+                    <div className="flex flex-wrap items-center gap-3">
+                      {labelPdf && (
+                        <a
+                          href={labelPdf}
+                          download={`etiqueta-${order.order_number}.pdf`}
+                          className="inline-flex items-center gap-1.5 text-xs text-neon hover:underline"
+                        >
+                          <FileDown className="h-3.5 w-3.5" /> Baixar etiqueta PDF
+                        </a>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const totalQty = (order.order_items ?? []).reduce((s, i) => s + i.quantity, 0) || 1;
+                          const w = window.open("", "_blank", "width=800,height=900");
+                          if (!w) return;
+                          w.document.write(`<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"/><title>Declaração de Conteúdo — #${order.order_number}</title><style>body{font-family:Arial,sans-serif;font-size:12px;padding:24px;color:#111}h1{font-size:16px;text-align:center;margin-bottom:16px}table{width:100%;border-collapse:collapse;margin-bottom:12px}th,td{border:1px solid #333;padding:6px 8px;text-align:left}th{background:#f3f3f3}</style></head><body><h1>DECLARAÇÃO DE CONTEÚDO — CORREIOS</h1><table><tr><th colspan="2">REMETENTE</th><th colspan="2">DESTINATÁRIO</th></tr><tr><td colspan="2">${correiosCfg?.remetenteNome ?? "Tenda Sex"}<br/>CPF/CNPJ: ${correiosCfg?.remetenteCpfCnpj ?? "—"}<br/>${correiosCfg?.remetenteLogradouro ?? ""}, ${correiosCfg?.remetenteNumero ?? ""} - ${correiosCfg?.remetenteBairro ?? ""}<br/>${correiosCfg?.remetenteCidade ?? ""}/${correiosCfg?.remetenteUf ?? ""} · CEP ${correiosCfg?.remetenteCep ?? ""}</td><td colspan="2">${order.customer_name}<br/>CPF/CNPJ: ${order.customer_cpf ?? "—"}<br/>${order.shipping_street ?? ""}, ${order.shipping_number ?? ""} ${order.shipping_complement ?? ""}<br/>${order.shipping_neighborhood ?? ""} · ${order.shipping_city ?? ""}/${order.shipping_state ?? ""} · CEP ${order.shipping_cep ?? ""}</td></tr></table><table><tr><th>Item</th><th>Descrição</th><th>Qtd</th><th>Valor</th></tr><tr><td>1</td><td>Acessórios / Cosméticos (Pedido #${order.order_number})</td><td>${totalQty}</td><td>${formatBRL(order.total)}</td></tr><tr><td colspan="3"><strong>Peso total estimado:</strong> ${(lblWeight / 1000).toFixed(2)} kg</td><td><strong>Total: ${formatBRL(order.total)}</strong></td></tr></table><p style="margin-top:24px">Declaro que não me enquadro no conceito de contribuinte previsto no art. 4º da Lei Complementar nº 87/1996, responsabilizando-me pelas informações prestadas.</p><p style="margin-top:36px">________________________________________<br/>Assinatura do Remetente · ${new Date().toLocaleDateString("pt-BR")}</p><script>window.print();</script></body></html>`);
+                          w.document.close();
+                        }}
+                        className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
+                      >
+                        <Printer className="h-3.5 w-3.5" /> Declaração de Conteúdo
+                      </button>
+                      {(order.tracking_code || trackingCode) && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const code = order.tracking_code || trackingCode;
+                            if (!window.confirm(`Cancelar a etiqueta ${code} nos Correios?`)) return;
+                            try {
+                              await cancelCorreiosLabel({ data: { orderId: order.id, trackingCode: code } });
+                              setTrackingCode("");
+                              setNewStatus("confirmed");
+                              setLabelPdf("");
+                              qc.invalidateQueries({ queryKey: ["admin-order", id] });
+                              toast.success("Etiqueta cancelada nos Correios!");
+                            } catch (err) {
+                              toast.error(err instanceof Error ? err.message : "Erro ao cancelar etiqueta");
+                            }
+                          }}
+                          className="inline-flex items-center gap-1.5 text-xs text-destructive hover:underline ml-auto"
+                        >
+                          <XCircle className="h-3.5 w-3.5" /> Cancelar Etiqueta
+                        </button>
+                      )}
+                    </div>
                   </div>
                 )}
 
